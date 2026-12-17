@@ -99,3 +99,12 @@ def test_fehlender_boersenpreis_bleibt_fehlend():
     idx = pd.date_range("2025-01-02", periods=2, freq="15min", tz="Europe/Berlin")
     df = endkundenpreis(pd.Series([np.nan, 5.0], index=idx), Tarif(), modul3=False)
     assert np.isnan(df["brutto"].iloc[0]) and not np.isnan(df["brutto"].iloc[1])
+
+
+def test_gemessene_profile_wie_excel():
+    from dene_shift.geraete import GEMESSENE_GERAETE as G
+    assert G["Waschmaschine"].energie_kwh == pytest.approx(0.48, abs=0.01)
+    assert G["Wäschetrockner"].energie_kwh == pytest.approx(1.46, abs=0.01)
+    assert G["Waschtrockner"].energie_kwh == pytest.approx(1.94, abs=0.01)
+    assert G["Spülmaschine"].energie_kwh == pytest.approx(0.88, abs=0.01)
+    assert G["Waschtrockner"].dauer_slots == 12

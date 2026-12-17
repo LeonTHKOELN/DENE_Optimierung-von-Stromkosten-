@@ -92,7 +92,21 @@ def _standard_geraete() -> dict[str, Geraet]:
     }
 
 
-STANDARD_GERAETE: dict[str, Geraet] = _standard_geraete()
+def _gemessene_geraete() -> dict[str, Geraet]:
+    """Profile unverändert wie gemessen (DEDDIAG Haus 12, Mittel typischer Zyklen)."""
+    w = NUTZUNGEN_PRO_WOCHE
+    return {
+        "Waschmaschine": Geraet("Waschmaschine", _gemessen("waschen_kw"), w, "09:00"),
+        "Wäschetrockner": Geraet("Wäschetrockner", _gemessen("trocknen_kw"), w, "13:00"),
+        "Waschtrockner": Geraet("Waschtrockner", _gemessen("waschen_trocknen_kw"), w, "09:00"),
+        "Spülmaschine": Geraet("Spülmaschine", _gemessen("spuelen_kw"), w, "08:00"),
+    }
+
+
+STANDARD_GERAETE: dict[str, Geraet] = _standard_geraete()     # Form gemessen, Datenblatt-Werte
+GEMESSENE_GERAETE: dict[str, Geraet] = _gemessene_geraete()   # rein gemessen
+PROFILSAETZE = {"Gemessen (DEDDIAG Haus 12)": GEMESSENE_GERAETE,
+                "Datenblatt angepasst (Bosch, Form gemessen)": STANDARD_GERAETE}
 
 # Welche gemessene Startverteilung zu welchem Gerät gehört
 STARTVERTEILUNG_SPALTE = {"Waschmaschine": "waschmaschine", "Wäschetrockner": "trockner",
