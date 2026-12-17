@@ -114,8 +114,8 @@ if modul3:
                  f"HT {TARIF.netz_m3_ht:.2f} (17:00–19:30)")
 else:
     netz_text = f"{TARIF.netz_standard:.2f} fest"
-st.markdown("**Preisbestandteile** (ct/kWh, netto; gilt für jede Viertelstunde)")
-st.dataframe(pd.DataFrame([
+with st.expander("Preisbestandteile (ct/kWh, netto)", expanded=False):
+    st.dataframe(pd.DataFrame([
     ("Börsenpreis Day-Ahead", f"Ø {b.mean():.2f} · min {b.min():.2f} · max {b.max():.2f} (an diesem Tag)", "Energy-Charts"),
     ("Netzentgelt (Arbeitspreis)", netz_text, "RheinNetz 2026"),
     ("Aufschlag besondere Netznutzung (§ 19 StromNEV)", f"{TARIF.p19_aufschlag:.3f}", "netztransparenz.de 2026"),
