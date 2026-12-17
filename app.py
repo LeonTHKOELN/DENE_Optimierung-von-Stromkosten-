@@ -51,6 +51,9 @@ with st.sidebar:
     jahr = st.selectbox("Jahr der Börsenpreise", [2026, 2025])
     modul3 = st.toggle("§ 14a Modul 3 (zeitvariables Netzentgelt)", value=True,
                        help="Aus: fester Arbeitspreis 3,78 ct/kWh. An: NT 1,13 / ST 3,78 / HT 6,64 ct/kWh (RheinNetz 2026).")
+    festpreis = st.number_input("Festpreis-Tarif zum Vergleich (ct/kWh brutto)", 10.0, 80.0, 37.0, 0.5,
+                                help="Standard: BDEW-Strompreisanalyse 2026, Ø Haushaltsstrompreis 37,0 ct/kWh "
+                                     "(enthält den Grundpreis anteilig – der dynamische Preis hier nicht).")
     st.subheader("Geräte")
     geraete = []
     for name, g in STANDARD_GERAETE.items():
@@ -101,10 +104,22 @@ x = erg.index.tz_localize(None)
 # ---------------------------------------------------------------- Kennzahlen
 ref = sum(v.kosten_ref_ct for v in erg.verschiebungen)
 opt = sum(v.kosten_opt_ct for v in erg.verschiebungen)
-k = st.columns(3)
-k[0].metric("Kosten wie geplant", f"{ref / 100:.2f} €")
-k[1].metric("Kosten optimiert", f"{opt / 100:.2f} €")
-k[2].metric("Ersparnis", f"{(ref - opt):.0f} ct", f"{(ref - opt) / ref * 100:.0f} %")
+kwh_geraete = sum(g.energie_kwh for g in erg.geraete)
+fest = kwh_geraete * festpreis
+st.markdown(f"**Kosten der ausgewählten Geräte** ({kwh_geraete:.2f} kWh)".replace(".", ","))
+k = st.columns(4)
+k[0].metric("Festpreis-Tarif", f"{fest / 100:.2f} €", help=f"{kwh_geraete:.2f} kWh × {festpreis:.1f} ct/kWh")
+k[1].metric("Dynamisch, wie geplant", f"{ref / 100:.2f} €", f"{(ref - fest) / 100:+.2f} € ggü. Festpreis",
+            delta_color="inverse")
+k[2].metric("Dynamisch, optimiert", f"{opt / 100:.2f} €", f"{(opt - fest) / 100:+.2f} € ggü. Festpreis",
+            delta_color="inverse")
+k[3].metric("Ersparnis durch Verschieben", f"{(ref - opt):.0f} ct", f"{(ref - opt) / ref * 100:.0f} %")
+rest_kwh = float(erg.grundlast_kw.sum() * 0.25)
+rest_dyn = float((erg.grundlast_kw * erg.preis_ct).sum() * 0.25)
+st.caption(f"Ganzer Haushalt, Tag + Folgetag ({rest_kwh + kwh_geraete:.1f} kWh): Festpreis "
+           f"{(rest_kwh + kwh_geraete) * festpreis / 100:.2f} € · dynamisch wie geplant {(rest_dyn + ref) / 100:.2f} € · "
+           f"dynamisch optimiert {(rest_dyn + opt) / 100:.2f} €. Der Festpreis enthält den Grundpreis anteilig, "
+           "der dynamische Preis nicht.")
 
 # ---------------------------------------------------------------- Preisbestandteile
 tag_d = preis_df.loc[str(tag)]
@@ -144,6 +159,8 @@ for spalte, label, farbe in BESTANDTEILE:
                     line=dict(width=0, shape="hv"), legendgroup="preis", row=1, col=1)
 fig.add_scatter(x=x, y=erg.preis_ct, name="Endpreis brutto", line=dict(color="#111", shape="hv", width=2),
                 legendgroup="preis", row=1, col=1)
+fig.add_scatter(x=x, y=[festpreis] * len(x), name=f"Festpreis-Tarif ({festpreis:.1f} ct/kWh)",
+                line=dict(color="#d1495b", dash="dash", width=2), legendgroup="preis", row=1, col=1)
 fig.add_scatter(x=x, y=erg.grundlast_kw, name="Restlast H25", stackgroup="l", fillcolor="#c9ced6",
                 line=dict(width=0, shape="hv"), row=2, col=1)
 for name, p in last_opt.items():
@@ -185,7 +202,10 @@ with st.expander("So wird gerechnet"):
   je Viertelstunde – Werte siehe Tabelle „Preisbestandteile“. Grundpreis und Messstellenbetrieb sind Fixkosten und fehlen.
 - **Haushalt:** BDEW-Standardlastprofil H25. Waschen und Spülen sind im H25 eigentlich enthalten, deshalb wird ihr
   Jahresverbrauch herausgerechnet: {VERBRAUCH_KWH} − {geraete_kwh:.0f} = {VERBRAUCH_KWH - geraete_kwh:.0f} kWh/a.
-- **Gepunktete Linie:** das H25 unverändert auf {VERBRAUCH_KWH} kWh skaliert – so wie es der BDEW veröffentlicht,
+- **Festpreis-Tarif:** einheitlicher Preis je kWh zu jeder Uhrzeit (rote gestrichelte Linie). Standard 37,0 ct/kWh
+  = Ø Haushaltsstrompreis 2026 laut BDEW-Strompreisanalyse; darin ist der Grundpreis anteilig enthalten, im
+  dynamischen Preis hier nicht (Grundpreis, Messstellenbetrieb fehlen) – der Vergleich bevorzugt den dynamischen Tarif leicht.
+- **Unteres Diagramm:** das H25 unverändert auf {VERBRAUCH_KWH} kWh skaliert – so wie es der BDEW veröffentlicht,
   mit den Geräten als glattem Mittelwert vieler Haushalte. Zum Vergleich mit Restlast + echten Geräteprofilen.
 - **Geräte:** gemessene Mittelprofile, DEDDIAG Haus 12 (Wenninger et al. 2021). **E-Auto:** VW ID.7 Pro,
   18,1 kWh/100 km inkl. Ladeverluste (ADAC), Akku 77 kWh netto, 11-kW-Wallbox; Ladeenergie = km × 0,181 kWh.
