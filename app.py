@@ -71,10 +71,6 @@ with st.sidebar:
         geraete.append(replace(g, standard_start=start.strftime("%H:%M"), flex_stunden=flex))
         st.caption(f"{g.energie_kwh:.2f} kWh, {g.dauer_h:.2f} h".replace(".", ","))
 
-if not geraete:
-    st.warning("Bitte links mindestens ein Gerät auswählen.")
-    st.stop()
-
 # ---------------------------------------------------------------- Daten
 boerse = preise(jahr)
 TARIF = Tarif()
@@ -106,20 +102,28 @@ ref = sum(v.kosten_ref_ct for v in erg.verschiebungen)
 opt = sum(v.kosten_opt_ct for v in erg.verschiebungen)
 kwh_geraete = sum(g.energie_kwh for g in erg.geraete)
 fest = kwh_geraete * festpreis
-st.markdown(f"**Kosten der ausgewählten Geräte** ({kwh_geraete:.2f} kWh)".replace(".", ","))
-k = st.columns(4)
-k[0].metric("Festpreis-Tarif", f"{fest / 100:.2f} €", help=f"{kwh_geraete:.2f} kWh × {festpreis:.1f} ct/kWh")
-k[1].metric("Dynamisch, wie geplant", f"{ref / 100:.2f} €", f"{(ref - fest) / 100:+.2f} € ggü. Festpreis",
-            delta_color="inverse")
-k[2].metric("Dynamisch, optimiert", f"{opt / 100:.2f} €", f"{(opt - fest) / 100:+.2f} € ggü. Festpreis",
-            delta_color="inverse")
-k[3].metric("Ersparnis durch Verschieben", f"{(ref - opt):.0f} ct", f"{(ref - opt) / ref * 100:.0f} %")
+if geraete:
+    st.markdown(f"**Kosten der ausgewählten Geräte** ({kwh_geraete:.2f} kWh)".replace(".", ","))
+    k = st.columns(4)
+    k[0].metric("Festpreis-Tarif", f"{fest / 100:.2f} €", help=f"{kwh_geraete:.2f} kWh × {festpreis:.1f} ct/kWh")
+    k[1].metric("Dynamisch, wie geplant", f"{ref / 100:.2f} €", f"{(ref - fest) / 100:+.2f} € ggü. Festpreis",
+                delta_color="inverse")
+    k[2].metric("Dynamisch, optimiert", f"{opt / 100:.2f} €", f"{(opt - fest) / 100:+.2f} € ggü. Festpreis",
+                delta_color="inverse")
+    k[3].metric("Ersparnis durch Verschieben", f"{(ref - opt):.0f} ct",
+                f"{(ref - opt) / ref * 100:.0f} %" if ref > 0 else None)
+else:
+    st.info("Kein Gerät ausgewählt – angezeigt wird nur die Grundlast (H25 auf 3.500 kWh/a) mit dem Strompreis.")
 rest_kwh = float(erg.grundlast_kw.sum() * 0.25)
 rest_dyn = float((erg.grundlast_kw * erg.preis_ct).sum() * 0.25)
+if geraete:
+    haushalt_text = (f"dynamisch wie geplant {(rest_dyn + ref) / 100:.2f} € · "
+                     f"dynamisch optimiert {(rest_dyn + opt) / 100:.2f} €")
+else:
+    haushalt_text = f"dynamisch {rest_dyn / 100:.2f} €"
 st.caption(f"Ganzer Haushalt, Tag + Folgetag ({rest_kwh + kwh_geraete:.1f} kWh): Festpreis "
-           f"{(rest_kwh + kwh_geraete) * festpreis / 100:.2f} € · dynamisch wie geplant {(rest_dyn + ref) / 100:.2f} € · "
-           f"dynamisch optimiert {(rest_dyn + opt) / 100:.2f} €. Der Festpreis enthält den Grundpreis anteilig, "
-           "der dynamische Preis nicht.")
+           f"{(rest_kwh + kwh_geraete) * festpreis / 100:.2f} € · {haushalt_text}. "
+           "Der Festpreis enthält den Grundpreis anteilig, der dynamische Preis nicht.")
 
 # ---------------------------------------------------------------- Preisbestandteile
 tag_d = preis_df.loc[str(tag)]
@@ -148,8 +152,10 @@ with st.expander("Preisbestandteile (ct/kWh, netto)", expanded=False):
 last_ref, last_opt = erg.lastgang_kw(False), erg.lastgang_kw(True)
 fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.07, row_heights=[0.36, 0.36, 0.28],
                     subplot_titles=("Strompreis je Viertelstunde: Bestandteile (Flächen) und Endpreis brutto (Linie)",
-                                    "Last: Restlast + Geräte optimiert (Flächen), wie geplant (gestrichelt)",
-                                    "Haushalt ohne E-Auto: H25 unverändert vs. Restlast + gemessene Geräte (geplant)"))
+                                    "Last: Restlast + Geräte optimiert (Flächen), wie geplant (gestrichelt)"
+                                    if geraete else "Grundlast: BDEW-Standardlastprofil H25 (3.500 kWh/a)",
+                                    "Haushalt ohne E-Auto: H25 unverändert vs. Restlast + gemessene Geräte (geplant)"
+                                    if geraete else "H25 unverändert"))
 tag_df = preis_df.loc[erg.index[0]:erg.index[-1]]
 BESTANDTEILE = [("boerse", "Börsenpreis", "#4c78a8"), ("netz", "Netzentgelt", "#f58518"),
                 ("umlagen", "Umlagen (§ 19, Offshore, KWKG)", "#54a24b"),
@@ -161,7 +167,7 @@ fig.add_scatter(x=x, y=erg.preis_ct, name="Endpreis brutto", line=dict(color="#1
                 legendgroup="preis", row=1, col=1)
 fig.add_scatter(x=x, y=[festpreis] * len(x), name=f"Festpreis-Tarif ({festpreis:.1f} ct/kWh)",
                 line=dict(color="#d1495b", dash="dash", width=2), legendgroup="preis", row=1, col=1)
-fig.add_scatter(x=x, y=erg.grundlast_kw, name="Restlast H25", stackgroup="l", fillcolor="#c9ced6",
+fig.add_scatter(x=x, y=erg.grundlast_kw, name="Restlast H25" if geraete else "Grundlast H25", stackgroup="l", fillcolor="#c9ced6",
                 line=dict(width=0, shape="hv"), row=2, col=1)
 for name, p in last_opt.items():
     fig.add_scatter(x=x, y=p, name=name, stackgroup="l", fillcolor=FARBEN[name],
@@ -193,15 +199,16 @@ fig.update_yaxes(title_text="Leistung in kW", row=3, col=1)
 st.plotly_chart(fig, width="stretch")
 
 # ---------------------------------------------------------------- Tabelle
-st.dataframe(pd.DataFrame([{
-    "Gerät": g.name,
-    "Start geplant": erg.index[v.start_ref].strftime("%a %H:%M"),
-    "Start optimal": erg.index[v.start_opt].strftime("%a %H:%M"),
-    "kWh": round(g.energie_kwh, 2),
-    "Kosten geplant (ct)": round(v.kosten_ref_ct, 1),
-    "Kosten optimal (ct)": round(v.kosten_opt_ct, 1),
-    "Ersparnis (ct)": round(v.ersparnis_ct, 1),
-} for g, v in zip(erg.geraete, erg.verschiebungen)]), hide_index=True, width="stretch")
+if geraete:
+    st.dataframe(pd.DataFrame([{
+        "Gerät": g.name,
+        "Start geplant": erg.index[v.start_ref].strftime("%a %H:%M"),
+        "Start optimal": erg.index[v.start_opt].strftime("%a %H:%M"),
+        "kWh": round(g.energie_kwh, 2),
+        "Kosten geplant (ct)": round(v.kosten_ref_ct, 1),
+        "Kosten optimal (ct)": round(v.kosten_opt_ct, 1),
+        "Ersparnis (ct)": round(v.ersparnis_ct, 1),
+    } for g, v in zip(erg.geraete, erg.verschiebungen)]), hide_index=True, width="stretch")
 
 with st.expander("So wird gerechnet"):
     st.markdown(f"""
