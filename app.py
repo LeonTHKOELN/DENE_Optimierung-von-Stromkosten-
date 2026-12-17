@@ -132,9 +132,9 @@ with st.expander("Preisbestandteile (ct/kWh, netto)", expanded=False):
 # ---------------------------------------------------------------- Diagramm
 last_ref, last_opt = erg.lastgang_kw(False), erg.lastgang_kw(True)
 fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.07, row_heights=[0.36, 0.36, 0.28],
-                    subplot_titles=("Strompreis je Viertelstunde in ct/kWh: Bestandteile (Flächen) und Endpreis brutto (Linie)",
-                                    "Last (kW): Restlast + Geräte optimiert (Flächen), wie geplant (gestrichelt)",
-                                    "Haushalt ohne E-Auto (kW): H25 unverändert vs. Restlast + gemessene Geräte (geplant)"))
+                    subplot_titles=("Strompreis je Viertelstunde: Bestandteile (Flächen) und Endpreis brutto (Linie)",
+                                    "Last: Restlast + Geräte optimiert (Flächen), wie geplant (gestrichelt)",
+                                    "Haushalt ohne E-Auto: H25 unverändert vs. Restlast + gemessene Geräte (geplant)"))
 tag_df = preis_df.loc[erg.index[0]:erg.index[-1]]
 BESTANDTEILE = [("boerse", "Börsenpreis", "#4c78a8"), ("netz", "Netzentgelt", "#f58518"),
                 ("umlagen", "Umlagen (§ 19, Offshore, KWKG)", "#54a24b"),
@@ -162,6 +162,10 @@ fig.update_layout(height=860, hovermode="x unified", legend=dict(orientation="h"
                   margin=dict(t=40, l=10, r=10))
 fig.update_traces(hovertemplate="%{y:.2f}")
 fig.update_xaxes(tickformat="%H:%M\n%d.%m.")
+fig.update_xaxes(title_text="Uhrzeit (Ortszeit, Tag und Folgetag)", row=3, col=1)
+fig.update_yaxes(title_text="Preis in ct/kWh", row=1, col=1)
+fig.update_yaxes(title_text="Leistung in kW", row=2, col=1)
+fig.update_yaxes(title_text="Leistung in kW", row=3, col=1)
 st.plotly_chart(fig, width="stretch")
 
 # ---------------------------------------------------------------- Tabelle
