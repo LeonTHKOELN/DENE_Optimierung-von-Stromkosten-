@@ -175,6 +175,13 @@ fig.add_scatter(x=x, y=haushalt_geplant, name="Restlast + gemessene Geräte (gep
 fig.add_scatter(x=x, y=erg.grundlast_kw + sum(last_ref.values()), name="wie geplant",
                 line=dict(color="#222", dash="dash", width=1.5, shape="hv"), row=2, col=1)
 fig.add_vline(x=x[96], line=dict(color="#999", dash="dot"))
+# Day-Ahead-Auktion (EPEX, Gebotsschluss 12:00): Preise für den Folgetag stehen gegen 13:00 Uhr fest.
+bekannt = pd.Timestamp(tag) + pd.Timedelta(hours=13)
+fig.add_vrect(x0=x[0], x1=bekannt, fillcolor="#2a78d6", opacity=0.06, line_width=0)
+fig.add_vline(x=bekannt, line=dict(color="#2a78d6", width=2))
+fig.add_annotation(x=bekannt, y=0.04, yref="y domain", yanchor="bottom", xanchor="left", showarrow=False,
+                   text=" ab ca. 13:00 Preise für den Folgetag bekannt ", font=dict(color="#2a78d6", size=11),
+                   bgcolor="rgba(255,255,255,0.85)")
 fig.update_layout(height=860, hovermode="x unified", legend=dict(orientation="h", y=-0.1),
                   margin=dict(t=40, l=10, r=10))
 fig.update_traces(hovertemplate="%{y:.2f}")
@@ -210,6 +217,7 @@ with st.expander("So wird gerechnet"):
 - **Geräte:** gemessene Mittelprofile, DEDDIAG Haus 12 (Wenninger et al. 2021). **E-Auto:** VW ID.7 Pro,
   18,1 kWh/100 km inkl. Ladeverluste (ADAC), Akku 77 kWh netto, 11-kW-Wallbox; Ladeenergie = km × 0,181 kWh.
 - **Optimal** = günstigster Start zwischen geplantem Start und „fertig in max. h“. Programme laufen ohne Unterbrechung.
-- Die Preise im Fenster gelten als bekannt. Die Wallbox ist eine steuerbare Verbrauchseinrichtung nach § 14a;
+- Die Preise im Fenster gelten als bekannt. Tatsächlich stehen die Preise des Folgetags erst nach der Day-Ahead-Auktion
+  gegen 13:00 Uhr fest (blaue Linie). Wer vorher plant, kennt nur die Preise bis Mitternacht (blau hinterlegt). Die Wallbox ist eine steuerbare Verbrauchseinrichtung nach § 14a;
   Waschmaschine, Trockner und Spülmaschine sind es nicht (Modul 3 gilt für sie nur bei gemeinsamem Zähler).
 """)
