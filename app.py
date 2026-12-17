@@ -74,7 +74,9 @@ if not geraete:
 
 # ---------------------------------------------------------------- Daten
 boerse = preise(jahr)
-preis = endkundenpreis(boerse, Tarif(), modul3)["brutto"]
+TARIF = Tarif()
+preis_df = endkundenpreis(boerse, TARIF, modul3)      # alle Preisbestandteile je Viertelstunde
+preis = preis_df["brutto"]
 # Restlast: H25 auf Haushaltsverbrauch minus Haushaltsgeräte skaliert (E-Auto ist nicht im H25)
 geraete_kwh = sum(g.energie_kwh * g.zyklen_pro_woche * 365 / 7 for g in geraete if g.im_h25)
 slp = lastprofil(jahr, VERBRAUCH_KWH - geraete_kwh)
@@ -104,13 +106,44 @@ k[0].metric("Kosten wie geplant", f"{ref / 100:.2f} €")
 k[1].metric("Kosten optimiert", f"{opt / 100:.2f} €")
 k[2].metric("Ersparnis", f"{(ref - opt):.0f} ct", f"{(ref - opt) / ref * 100:.0f} %")
 
+# ---------------------------------------------------------------- Preisbestandteile
+tag_d = preis_df.loc[str(tag)]
+b = tag_d["boerse"].astype(float)
+if modul3:
+    netz_text = (f"NT {TARIF.netz_m3_nt:.2f} (23:45–05:45) · ST {TARIF.netz_m3_st:.2f} · "
+                 f"HT {TARIF.netz_m3_ht:.2f} (17:00–19:30)")
+else:
+    netz_text = f"{TARIF.netz_standard:.2f} fest"
+st.markdown("**Preisbestandteile** (ct/kWh, netto; gilt für jede Viertelstunde)")
+st.dataframe(pd.DataFrame([
+    ("Börsenpreis Day-Ahead", f"Ø {b.mean():.2f} · min {b.min():.2f} · max {b.max():.2f} (an diesem Tag)", "Energy-Charts"),
+    ("Netzentgelt (Arbeitspreis)", netz_text, "RheinNetz 2026"),
+    ("Aufschlag besondere Netznutzung (§ 19 StromNEV)", f"{TARIF.p19_aufschlag:.3f}", "netztransparenz.de 2026"),
+    ("Offshore-Netzumlage", f"{TARIF.offshore_umlage:.3f}", "netztransparenz.de 2026"),
+    ("KWKG-Umlage", f"{TARIF.kwkg_umlage:.3f}", "netztransparenz.de 2026"),
+    ("Stromsteuer", f"{TARIF.stromsteuer:.3f}", "StromStG § 3"),
+    ("Konzessionsabgabe (Ø)", f"{TARIF.konzessionsabgabe:.3f}", "BDEW 2026"),
+    ("Lieferantenaufschlag", f"{TARIF.lieferant_aufschlag:.2f} (Annahme, offen)", "–"),
+    ("Umsatzsteuer", f"{TARIF.mwst:.0%} auf die Summe", "UStG"),
+    ("= Endpreis brutto", f"Ø {tag_d['brutto'].mean():.2f} · min {tag_d['brutto'].min():.2f} · "
+                          f"max {tag_d['brutto'].max():.2f} (an diesem Tag)", ""),
+], columns=["Bestandteil", "Wert", "Quelle"]), hide_index=True, width="stretch")
+
 # ---------------------------------------------------------------- Diagramm
 last_ref, last_opt = erg.lastgang_kw(False), erg.lastgang_kw(True)
-fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.07, row_heights=[0.28, 0.42, 0.30],
-                    subplot_titles=("Strompreis für den Haushalt (ct/kWh, brutto)",
+fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.07, row_heights=[0.36, 0.36, 0.28],
+                    subplot_titles=("Strompreis je Viertelstunde in ct/kWh: Bestandteile (Flächen) und Endpreis brutto (Linie)",
                                     "Last (kW): Restlast + Geräte optimiert (Flächen), wie geplant (gestrichelt)",
                                     "Haushalt ohne E-Auto (kW): H25 unverändert vs. Restlast + gemessene Geräte (geplant)"))
-fig.add_scatter(x=x, y=erg.preis_ct, name="Strompreis", line=dict(color="#d1495b", shape="hv"), row=1, col=1)
+tag_df = preis_df.loc[erg.index[0]:erg.index[-1]]
+BESTANDTEILE = [("boerse", "Börsenpreis", "#4c78a8"), ("netz", "Netzentgelt", "#f58518"),
+                ("umlagen", "Umlagen (§ 19, Offshore, KWKG)", "#54a24b"),
+                ("steuern_abgaben", "Stromsteuer + Konzessionsabgabe", "#b279a2"), ("mwst", "MwSt 19 %", "#bab0ac")]
+for spalte, label, farbe in BESTANDTEILE:
+    fig.add_scatter(x=x, y=tag_df[spalte].to_numpy(dtype=float), name=label, stackgroup="p", fillcolor=farbe,
+                    line=dict(width=0, shape="hv"), legendgroup="preis", row=1, col=1)
+fig.add_scatter(x=x, y=erg.preis_ct, name="Endpreis brutto", line=dict(color="#111", shape="hv", width=2),
+                legendgroup="preis", row=1, col=1)
 fig.add_scatter(x=x, y=erg.grundlast_kw, name="Restlast H25", stackgroup="l", fillcolor="#c9ced6",
                 line=dict(width=0, shape="hv"), row=2, col=1)
 for name, p in last_opt.items():
@@ -125,7 +158,7 @@ fig.add_scatter(x=x, y=haushalt_geplant, name="Restlast + gemessene Geräte (gep
 fig.add_scatter(x=x, y=erg.grundlast_kw + sum(last_ref.values()), name="wie geplant",
                 line=dict(color="#222", dash="dash", width=1.5, shape="hv"), row=2, col=1)
 fig.add_vline(x=x[96], line=dict(color="#999", dash="dot"))
-fig.update_layout(height=780, hovermode="x unified", legend=dict(orientation="h", y=-0.1),
+fig.update_layout(height=860, hovermode="x unified", legend=dict(orientation="h", y=-0.1),
                   margin=dict(t=40, l=10, r=10))
 fig.update_traces(hovertemplate="%{y:.2f}")
 fig.update_xaxes(tickformat="%H:%M\n%d.%m.")
@@ -144,8 +177,8 @@ st.dataframe(pd.DataFrame([{
 
 with st.expander("So wird gerechnet"):
     st.markdown(f"""
-- **Strompreis** = (Börse + Netzentgelt + Umlagen 2,946 + Stromsteuer 2,05 + Konzessionsabgabe 1,666 ct/kWh) × 1,19.
-  Netzentgelt {'nach Modul 3: NT 23:45–5:45 Uhr 1,13, HT 17:00–19:30 Uhr 6,64, sonst 3,78 ct/kWh' if modul3 else 'fest 3,78 ct/kWh'} (RheinNetz 2026).
+- **Strompreis** = (Börse + Lieferant + Netzentgelt + Umlagen + Stromsteuer + Konzessionsabgabe) × 1,19,
+  je Viertelstunde – Werte siehe Tabelle „Preisbestandteile“. Grundpreis und Messstellenbetrieb sind Fixkosten und fehlen.
 - **Haushalt:** BDEW-Standardlastprofil H25. Waschen und Spülen sind im H25 eigentlich enthalten, deshalb wird ihr
   Jahresverbrauch herausgerechnet: {VERBRAUCH_KWH} − {geraete_kwh:.0f} = {VERBRAUCH_KWH - geraete_kwh:.0f} kWh/a.
 - **Gepunktete Linie:** das H25 unverändert auf {VERBRAUCH_KWH} kWh skaliert – so wie es der BDEW veröffentlicht,
