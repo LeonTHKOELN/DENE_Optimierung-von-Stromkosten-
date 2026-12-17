@@ -95,7 +95,8 @@ def test_gemessene_profile_wie_excel():
 def test_eauto_wie_excel_und_restlast():
     from dene_shift.geraete import STANDARD_GERAETE as G
     e = G["E-Auto"]
-    assert e.energie_kwh == pytest.approx(5.61) and not e.im_h25 and e.profil_kw[0] == 11
+    assert e.energie_kwh == pytest.approx(5.61, abs=0.01) and not e.im_h25
+    assert e.profil_kw == pytest.approx((11, 11, 0.44), abs=0.01)   # wie AP3-Excel
     rest = 3500 - sum(G[n].energie_kwh * G[n].zyklen_pro_woche * 365 / 7 for n in ("Waschtrockner", "Spülmaschine"))
     assert rest == pytest.approx(3500 - 1.942 * 182.5 - 0.878 * 182.5, rel=1e-3)
 
@@ -112,3 +113,11 @@ def test_tagesanalyse_mit_echten_preisen():
     for g, v in zip(geraete, erg.verschiebungen):
         assert v.ersparnis_ct >= 0 and v.start_opt >= v.start_ref
         assert v.start_opt + g.dauer_slots <= v.start_ref + g.flex_stunden * 4
+
+
+
+def test_eauto_reichweite_voll():
+    from dene_shift.geraete import EAUTO_KM_MAX, eauto
+    e = eauto(EAUTO_KM_MAX)
+    assert e.energie_kwh == pytest.approx(EAUTO_KM_MAX * 0.181) and e.energie_kwh <= 77
+    assert max(e.profil_kw) == 11 and e.dauer_h == pytest.approx(7.0)

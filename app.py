@@ -13,7 +13,7 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 from dene_shift import auswertung as aw
-from dene_shift.geraete import STANDARD_GERAETE
+from dene_shift.geraete import EAUTO_KM_MAX, EAUTO_KM_PRO_TAG, STANDARD_GERAETE, eauto
 from dene_shift.preise import lade_mitgeliefert
 from dene_shift.slp import jahresprofil
 from dene_shift.tarif import Tarif, endkundenpreis
@@ -29,6 +29,11 @@ TAGTYPEN = {"Werktag": "WT", "Samstag": "SA", "Sonn-/Feiertag": "FT"}
 @st.cache_data(show_spinner="Lade Börsenpreise …")
 def preise(jahr: int) -> pd.Series:
     return lade_mitgeliefert(jahr)[0]
+
+
+@st.cache_data
+def h25_original(jahr: int) -> pd.Series:
+    return jahresprofil(jahr, VERBRAUCH_KWH, "NW")["kw"]
 
 
 @st.cache_data
@@ -51,6 +56,11 @@ with st.sidebar:
     for name, g in STANDARD_GERAETE.items():
         if not st.checkbox(name, value=name in ("Waschtrockner", "Spülmaschine", "E-Auto"), key=f"a_{name}"):
             continue
+        if name == "E-Auto":
+            km = st.slider("Reichweite nachladen (km)", 5, EAUTO_KM_MAX, EAUTO_KM_PRO_TAG, 5, key="km",
+                           help=f"{EAUTO_KM_PRO_TAG} km = Tagesfahrleistung (KBA), {EAUTO_KM_MAX} km = Akku voll "
+                                "(77 kWh netto, 18,1 kWh/100 km)")
+            g = eauto(km)
         h, m = (int(x) for x in g.standard_start.split(":"))
         c1, c2 = st.columns(2)
         start = c1.time_input("Start geplant", time(h, m), step=900, key=f"s_{name}")
@@ -96,19 +106,26 @@ k[2].metric("Ersparnis", f"{(ref - opt):.0f} ct", f"{(ref - opt) / ref * 100:.0f
 
 # ---------------------------------------------------------------- Diagramm
 last_ref, last_opt = erg.lastgang_kw(False), erg.lastgang_kw(True)
-fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.07, row_heights=[0.35, 0.65],
+fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.07, row_heights=[0.28, 0.42, 0.30],
                     subplot_titles=("Strompreis für den Haushalt (ct/kWh, brutto)",
-                                    "Last (kW): Haushalt + Geräte zur optimalen Zeit, gestrichelt = wie geplant"))
+                                    "Last (kW): Restlast + Geräte optimiert (Flächen), wie geplant (gestrichelt)",
+                                    "Haushalt ohne E-Auto (kW): H25 unverändert vs. Restlast + gemessene Geräte (geplant)"))
 fig.add_scatter(x=x, y=erg.preis_ct, name="Strompreis", line=dict(color="#d1495b", shape="hv"), row=1, col=1)
-fig.add_scatter(x=x, y=erg.grundlast_kw, name="Haushalt (H25)", stackgroup="l", fillcolor="#c9ced6",
+fig.add_scatter(x=x, y=erg.grundlast_kw, name="Restlast H25", stackgroup="l", fillcolor="#c9ced6",
                 line=dict(width=0, shape="hv"), row=2, col=1)
 for name, p in last_opt.items():
     fig.add_scatter(x=x, y=p, name=name, stackgroup="l", fillcolor=FARBEN[name],
                     line=dict(width=0, shape="hv"), row=2, col=1)
+h25 = h25_original(jahr).loc[erg.index[0]:erg.index[-1]].to_numpy()
+haushalt_geplant = erg.grundlast_kw + sum(p for n, p in last_ref.items() if n != "E-Auto")
+fig.add_scatter(x=x, y=h25, name=f"H25 unverändert ({VERBRAUCH_KWH} kWh, Geräte als Mittelwert)",
+                line=dict(color="#4a5a70", width=2, shape="hv"), row=3, col=1)
+fig.add_scatter(x=x, y=haushalt_geplant, name="Restlast + gemessene Geräte (geplant)",
+                line=dict(color="#7b52ab", width=1.2, shape="hv"), row=3, col=1)
 fig.add_scatter(x=x, y=erg.grundlast_kw + sum(last_ref.values()), name="wie geplant",
                 line=dict(color="#222", dash="dash", width=1.5, shape="hv"), row=2, col=1)
 fig.add_vline(x=x[96], line=dict(color="#999", dash="dot"))
-fig.update_layout(height=600, hovermode="x unified", legend=dict(orientation="h", y=-0.1),
+fig.update_layout(height=780, hovermode="x unified", legend=dict(orientation="h", y=-0.1),
                   margin=dict(t=40, l=10, r=10))
 fig.update_traces(hovertemplate="%{y:.2f}")
 fig.update_xaxes(tickformat="%H:%M\n%d.%m.")
@@ -131,8 +148,10 @@ with st.expander("So wird gerechnet"):
   Netzentgelt {'nach Modul 3: NT 23:45–5:45 Uhr 1,13, HT 17:00–19:30 Uhr 6,64, sonst 3,78 ct/kWh' if modul3 else 'fest 3,78 ct/kWh'} (RheinNetz 2026).
 - **Haushalt:** BDEW-Standardlastprofil H25. Waschen und Spülen sind im H25 eigentlich enthalten, deshalb wird ihr
   Jahresverbrauch herausgerechnet: {VERBRAUCH_KWH} − {geraete_kwh:.0f} = {VERBRAUCH_KWH - geraete_kwh:.0f} kWh/a.
-- **Geräte:** gemessene Mittelprofile, DEDDIAG Haus 12 (Wenninger et al. 2021). **E-Auto:** 11-kW-Wallbox,
-  5,61 kWh pro Tag (AP3-Excel), kommt zum Haushalt dazu.
+- **Gepunktete Linie:** das H25 unverändert auf {VERBRAUCH_KWH} kWh skaliert – so wie es der BDEW veröffentlicht,
+  mit den Geräten als glattem Mittelwert vieler Haushalte. Zum Vergleich mit Restlast + echten Geräteprofilen.
+- **Geräte:** gemessene Mittelprofile, DEDDIAG Haus 12 (Wenninger et al. 2021). **E-Auto:** VW ID.7 Pro,
+  18,1 kWh/100 km inkl. Ladeverluste (ADAC), Akku 77 kWh netto, 11-kW-Wallbox; Ladeenergie = km × 0,181 kWh.
 - **Optimal** = günstigster Start zwischen geplantem Start und „fertig in max. h“. Programme laufen ohne Unterbrechung.
 - Die Preise im Fenster gelten als bekannt. Die Wallbox ist eine steuerbare Verbrauchseinrichtung nach § 14a;
   Waschmaschine, Trockner und Spülmaschine sind es nicht (Modul 3 gilt für sie nur bei gemeinsamem Zähler).

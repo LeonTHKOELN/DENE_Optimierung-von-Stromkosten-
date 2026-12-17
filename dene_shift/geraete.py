@@ -60,16 +60,30 @@ def _gemessen(spalte: str) -> tuple[float, ...]:
     return tuple(float(x) for x in p)
 
 
-DATEI_EAUTO = Path(__file__).resolve().parents[1] / "daten" / "eauto_ladeprofil.csv"
+# E-Auto (AP3-Excel, Blatt "E-Auto"): VW ID.7 Pro
+EAUTO_VERBRAUCH_KWH_100KM = 18.1   # ADAC Ecotest, Mischbetrieb inkl. Ladeverluste
+EAUTO_AKKU_KWH = 77.0              # Netto-Energiegehalt (VW Newsroom)
+EAUTO_WALLBOX_KW = 11.0            # AC-Laden zu Hause, max. 11 kW
+EAUTO_KM_PRO_TAG = 31              # 11.312 km/a (KBA 2025, Ø Elektro-Pkw) / 365
+EAUTO_KM_MAX = int(EAUTO_AKKU_KWH / EAUTO_VERBRAUCH_KWH_100KM * 100)   # ≈ 425 km = Akku voll
 
 
-def _eauto() -> Geraet:
-    """E-Auto (AP3-Excel, Blatt "E-Auto"): 11.312 km/a (KBA 2025) -> 31 km/Tag, 18,1 kWh/100 km
-    inkl. Ladeverluste (ADAC Ecotest VW ID.7 Pro) = 5,61 kWh/Tag, Wallbox 11 kW, tägliches Laden.
-    Nicht im H25 enthalten (Zusatzverbraucher, AP4). Modell, keine Messung."""
-    p = pd.read_csv(DATEI_EAUTO, sep=";")["leistung_kw"].to_numpy(dtype=float)
-    p = np.trim_zeros(p, "b")
-    return Geraet("E-Auto", tuple(float(x) for x in p), zyklen_pro_woche=7.0, standard_start="18:00",
+def eauto(km: float = EAUTO_KM_PRO_TAG, wallbox_kw: float = EAUTO_WALLBOX_KW,
+          verbrauch_kwh_100km: float = EAUTO_VERBRAUCH_KWH_100KM) -> Geraet:
+    """Ladevorgang für ``km`` Reichweite: volle Wallbox-Leistung, letzte Viertelstunde anteilig.
+
+    Ladeenergie = km x Verbrauch/100 (Ladeverluste sind im ADAC-Verbrauch enthalten).
+    Beispiel 31 km -> 5,61 kWh -> 11 / 11 / 0,44 kW (wie AP3-Excel).
+    Nicht im H25 enthalten (Zusatzverbraucher, AP4).
+    """
+    if km <= 0:
+        raise ValueError("Reichweite muss positiv sein")
+    energie = round(km * verbrauch_kwh_100km / 100, 4)
+    je_vs = wallbox_kw * DT_H
+    voll = int(energie // je_vs)
+    rest = energie - voll * je_vs
+    profil = (wallbox_kw,) * voll + ((rest / DT_H,) if rest > 1e-9 else ())
+    return Geraet("E-Auto", profil, zyklen_pro_woche=7.0, standard_start="18:00",
                   flex_stunden=13.0, im_h25=False)
 
 
@@ -80,7 +94,7 @@ def _standard_geraete() -> dict[str, Geraet]:
         "Wäschetrockner": Geraet("Wäschetrockner", _gemessen("trocknen_kw"), w, "13:00"),
         "Waschtrockner": Geraet("Waschtrockner", _gemessen("waschen_trocknen_kw"), w, "09:00"),
         "Spülmaschine": Geraet("Spülmaschine", _gemessen("spuelen_kw"), w, "08:00"),
-        "E-Auto": _eauto(),
+        "E-Auto": eauto(),
     }
 
 
