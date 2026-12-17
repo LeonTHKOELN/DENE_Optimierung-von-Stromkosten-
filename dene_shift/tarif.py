@@ -7,16 +7,12 @@ x (1 + Umsatzsteuer).
 Fixkosten (Grundpreis, Messstellenbetrieb, Modul-1-Pauschale) sind bewusst nicht enthalten:
 Sie hängen nicht vom Zeitpunkt des Verbrauchs ab und ändern die Ersparnis durch Verschieben nicht.
 
-Die Parameter-Schlüssel sind identisch mit dem Blatt ``Tarif_Export`` im Daten-Logbuch
-bzw. ``daten/parameter/tarif.csv`` im Repo, damit nur eine Stelle gepflegt werden muss.
+Die Parameternamen entsprechen dem Blatt ``Tarif_Export`` im Daten-Logbuch.
 """
 from __future__ import annotations
 
-import csv
-import io
-from dataclasses import dataclass, fields, replace
-from datetime import datetime, time
-from pathlib import Path
+from dataclasses import dataclass, replace
+from datetime import time
 
 import numpy as np
 import pandas as pd
@@ -52,58 +48,6 @@ class Tarif:
 
     def mit(self, **aenderungen) -> "Tarif":
         return replace(self, **aenderungen)
-
-
-ZEIT_FELDER = ("ht_beginn", "ht_ende", "nt_beginn", "nt_ende")
-
-
-def _uhrzeit(v) -> time:
-    if isinstance(v, datetime):
-        return v.time().replace(second=0, microsecond=0)
-    if isinstance(v, time):
-        return v.replace(second=0, microsecond=0)
-    if isinstance(v, (int, float)) and 0 <= v < 1:          # Excel-Tagesbruchteil
-        m = round(v * 24 * 60)
-        return time(m // 60, m % 60)
-    h, m = str(v).strip().split(":")[:2]
-    return time(int(h), int(m))
-
-
-def _tarif_aus_dict(werte: dict) -> Tarif:
-    kw = {}
-    for f in fields(Tarif):
-        if f.name not in werte or werte[f.name] in (None, ""):
-            continue                                       # Standardwert behalten
-        v = werte[f.name]
-        kw[f.name] = _uhrzeit(v) if f.name in ZEIT_FELDER else float(str(v).replace(",", "."))
-    return Tarif(**kw)
-
-
-def tarif_aus_csv(quelle: str | Path | io.IOBase) -> Tarif:
-    """Liest ``tarif.csv`` (Semikolon, Spalten ``schluessel``/``wert``). Fehlende Werte = Standard."""
-    if isinstance(quelle, (str, Path)):
-        text = Path(quelle).read_text(encoding="utf-8-sig")
-    else:
-        raw = quelle.read()
-        text = raw.decode("utf-8-sig") if isinstance(raw, bytes) else raw
-    reader = csv.DictReader(io.StringIO(text), delimiter=";")
-    return _tarif_aus_dict({r["schluessel"].strip(): r["wert"].strip() for r in reader})
-
-
-def tarif_aus_excel(quelle, blatt: str = "Tarif_Export") -> Tarif:
-    """Liest das Blatt ``Tarif_Export`` des Daten-Logbuchs (Schlüssel Spalte A, Wert Spalte C)."""
-    from openpyxl import load_workbook
-
-    wb = load_workbook(quelle, data_only=True)
-    if blatt not in wb.sheetnames:
-        raise ValueError(f"Blatt '{blatt}' fehlt in der Excel-Datei")
-    ws = wb[blatt]
-    werte = {}
-    for r in range(1, ws.max_row + 1):
-        key = ws.cell(r, 1).value
-        if key is not None:
-            werte[str(key).strip()] = ws.cell(r, 3).value
-    return _tarif_aus_dict(werte)
 
 
 def _minuten(t: time) -> int:

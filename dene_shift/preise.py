@@ -1,11 +1,7 @@
 """Day-Ahead-Börsenpreise (Gebotszone DE-LU) für ein Kalenderjahr.
 
-Quellen:
-* Energy-Charts API (Fraunhofer ISE): ``https://api.energy-charts.info/price?bzn=DE-LU``.
-  Liefert ``unix_seconds`` (UTC) und ``price`` in EUR/MWh. Lizenz laut API-Antwort
-  (``license_info``) im Datenlogbuch vermerken.
-* Datei-Upload (CSV/Excel, z. B. Energy-Charts- oder SMARD-Export).
-* Synthetische Demo-Preise – NUR zum Testen der App, nicht für Ergebnisse verwenden.
+Quelle: Energy-Charts-Export (Fraunhofer ISE) „Stromproduktion und Börsenstrompreise“
+als CSV im Ordner ``daten/``.
 
 Alle Funktionen liefern eine Serie in **ct/kWh** auf dem 15-min-Jahresindex (Ortszeit).
 Stundenwerte (Day-Ahead vor 01.10.2025) werden auf die vier Viertelstunden übertragen.
@@ -15,13 +11,10 @@ from __future__ import annotations
 import io
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 from .slp import TZ, jahresindex
 
-API_URL = "https://api.energy-charts.info/price"
-CACHE_DIR = Path(__file__).resolve().parents[1] / "daten" / "cache"
 
 
 def _auf_jahresraster(serie_eur_mwh: pd.Series, jahr: int) -> pd.Series:
@@ -31,34 +24,6 @@ def _auf_jahresraster(serie_eur_mwh: pd.Series, jahr: int) -> pd.Series:
     idx = jahresindex(jahr)
     s15 = s.reindex(s.index.union(idx)).ffill(limit=3).reindex(idx)
     return (s15 / 10.0).rename("boerse_ct")       # EUR/MWh -> ct/kWh
-
-
-def lade_energy_charts(jahr: int, bzn: str = "DE-LU", cache: bool = True,
-                       timeout: int = 60) -> pd.Series:
-    """Lädt ein Jahr Day-Ahead-Preise monatsweise von der Energy-Charts API (mit CSV-Cache)."""
-    import requests
-
-    datei = CACHE_DIR / f"energy_charts_{bzn}_{jahr}.csv"
-    if cache and datei.exists():
-        roh = pd.read_csv(datei, index_col=0, parse_dates=True)["eur_mwh"]
-        return _auf_jahresraster(roh, jahr)
-    teile = []
-    for monat in range(1, 13):
-        start = pd.Timestamp(jahr, monat, 1)
-        ende = start + pd.offsets.MonthEnd(0)
-        r = requests.get(API_URL, params={"bzn": bzn, "start": start.strftime("%Y-%m-%d"),
-                                          "end": ende.strftime("%Y-%m-%d")}, timeout=timeout)
-        r.raise_for_status()
-        j = r.json()
-        if not j.get("unix_seconds"):
-            raise ValueError(f"Energy-Charts liefert keine Daten für {start:%Y-%m}")
-        teile.append(pd.Series(j["price"], index=pd.to_datetime(j["unix_seconds"], unit="s",
-                                                                 utc=True), dtype=float))
-    roh = pd.concat(teile).rename("eur_mwh")
-    if cache:
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        roh.to_csv(datei)
-    return _auf_jahresraster(roh, jahr)
 
 
 def _zeit_parsen(spalte: pd.Series) -> pd.Series:
@@ -139,20 +104,3 @@ def lade_mitgeliefert(jahr: int) -> tuple[pd.Series, list[str]]:
     if not dateien:
         raise FileNotFoundError(f"Keine Datei daten/energy_charts*{jahr}*.csv gefunden")
     return kombiniere([lies_preisdatei(d, jahr) for d in dateien]), [d.name for d in dateien]
-
-
-def demo_preise(jahr: int, seed: int = 1) -> pd.Series:
-    """Synthetische Preise (ct/kWh) mit Tagesgang, PV-Mittagsdelle und Rauschen. Nur Demo!"""
-    rng = np.random.default_rng(seed)
-    idx = jahresindex(jahr)
-    h = np.asarray(idx.hour + idx.minute / 60)
-    doy = np.asarray(idx.dayofyear)
-    sommer = 0.5 * (1 - np.cos(2 * np.pi * (doy - 15) / 365))          # 0 Winter .. 1 Sommer
-    abend = 4.0 * np.exp(-0.5 * ((h - 19) / 1.5) ** 2)
-    morgen = 2.5 * np.exp(-0.5 * ((h - 8) / 1.2) ** 2)
-    pv_delle = -(2 + 9 * sommer) * np.exp(-0.5 * ((h - 13) / 2.2) ** 2)
-    nacht = -1.5 * np.exp(-0.5 * ((h - 3) / 2) ** 2)
-    tag_niveau = np.repeat(rng.normal(0, 2.0, 400), 96)[: len(idx)]
-    p = 9.5 - 1.5 * sommer + abend + morgen + pv_delle + nacht + tag_niveau \
-        + rng.normal(0, 0.6, len(idx))
-    return pd.Series(p, index=idx, name="boerse_ct")

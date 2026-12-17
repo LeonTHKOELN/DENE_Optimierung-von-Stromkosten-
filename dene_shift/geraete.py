@@ -13,7 +13,7 @@ Standardprofile: gemessene Mittelprofile (DEDDIAG), unverändert, siehe unten.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -29,6 +29,7 @@ class Geraet:
     zyklen_pro_woche: float
     standard_start: str = "18:00"
     flex_stunden: float = 24.0          # spätestens fertig nach Start + flex_stunden
+    im_h25: bool = True                 # Energie im H25 enthalten (wird dort herausgerechnet)
 
     @property
     def dauer_slots(self) -> int:
@@ -42,21 +43,6 @@ class Geraet:
     def energie_kwh(self) -> float:
         return float(np.sum(self.profil_kw) * DT_H)
 
-    def angepasst(self, energie_kwh: float | None = None, dauer_h: float | None = None) -> "Geraet":
-        """Profil auf neue Dauer strecken und/oder auf neue Energie skalieren (Form bleibt)."""
-        p = np.asarray(self.profil_kw, dtype=float)
-        if dauer_h is not None:
-            n = max(1, int(np.ceil(dauer_h / DT_H - 1e-9)))
-            if n != len(p):
-                # flächentreue Streckung: kumulierte Energie über normierte Zeit neu abtasten
-                kum = np.concatenate([[0.0], np.cumsum(p)])
-                kum_neu = np.interp(np.linspace(0, 1, n + 1), np.linspace(0, 1, len(p) + 1), kum)
-                p = np.diff(kum_neu)                      # gleiche Summe = gleiche Energie
-        if energie_kwh is not None:
-            if energie_kwh <= 0:
-                raise ValueError("Energie je Zyklus muss positiv sein")
-            p *= energie_kwh / (p.sum() * DT_H)
-        return replace(self, profil_kw=tuple(float(x) for x in p))
 
 
 # --- Standardgeräte ----------------------------------------------------------------
@@ -65,7 +51,6 @@ class Geraet:
 # "Verbraeuche_Haushalt_AP3.xlsx", Blatt "Lastprofile". Energie: Waschen 0,48 kWh,
 # Trocknen 1,46 kWh, Waschen+Trocknen 1,94 kWh, Spülmaschine 0,88 kWh.
 DATEI_PROFILE = Path(__file__).resolve().parents[1] / "daten" / "geraeteprofile_deddiag_haus12.csv"
-DATEI_STARTZEITEN = Path(__file__).resolve().parents[1] / "daten" / "startzeiten_deddiag_haus12.csv"
 NUTZUNGEN_PRO_WOCHE = 182.5 / 365 * 7          # "alle 2 Tage" = 182,5 Nutzungen/a
 
 
@@ -75,6 +60,19 @@ def _gemessen(spalte: str) -> tuple[float, ...]:
     return tuple(float(x) for x in p)
 
 
+DATEI_EAUTO = Path(__file__).resolve().parents[1] / "daten" / "eauto_ladeprofil.csv"
+
+
+def _eauto() -> Geraet:
+    """E-Auto (AP3-Excel, Blatt "E-Auto"): 11.312 km/a (KBA 2025) -> 31 km/Tag, 18,1 kWh/100 km
+    inkl. Ladeverluste (ADAC Ecotest VW ID.7 Pro) = 5,61 kWh/Tag, Wallbox 11 kW, tägliches Laden.
+    Nicht im H25 enthalten (Zusatzverbraucher, AP4). Modell, keine Messung."""
+    p = pd.read_csv(DATEI_EAUTO, sep=";")["leistung_kw"].to_numpy(dtype=float)
+    p = np.trim_zeros(p, "b")
+    return Geraet("E-Auto", tuple(float(x) for x in p), zyklen_pro_woche=7.0, standard_start="18:00",
+                  flex_stunden=13.0, im_h25=False)
+
+
 def _standard_geraete() -> dict[str, Geraet]:
     w = NUTZUNGEN_PRO_WOCHE
     return {
@@ -82,22 +80,11 @@ def _standard_geraete() -> dict[str, Geraet]:
         "Wäschetrockner": Geraet("Wäschetrockner", _gemessen("trocknen_kw"), w, "13:00"),
         "Waschtrockner": Geraet("Waschtrockner", _gemessen("waschen_trocknen_kw"), w, "09:00"),
         "Spülmaschine": Geraet("Spülmaschine", _gemessen("spuelen_kw"), w, "08:00"),
+        "E-Auto": _eauto(),
     }
 
 
 STANDARD_GERAETE: dict[str, Geraet] = _standard_geraete()
-
-# Welche gemessene Startverteilung zu welchem Gerät gehört
-STARTVERTEILUNG_SPALTE = {"Waschmaschine": "waschmaschine", "Wäschetrockner": "trockner",
-                          "Waschtrockner": "waschmaschine", "Spülmaschine": "spuelmaschine"}
-
-
-def startverteilung(geraet_name: str) -> pd.Series:
-    """Anteil der gemessenen Programmstarts je Stunde (Summe 1), DEDDIAG Haus 12."""
-    df = pd.read_csv(DATEI_STARTZEITEN, sep=";")
-    s = df.set_index("stunde")[STARTVERTEILUNG_SPALTE[geraet_name]].astype(float)
-    return s / s.sum()
-
 
 def kosten_je_start(preis_ct: np.ndarray, profil_kw: tuple[float, ...] | np.ndarray) -> np.ndarray:
     """Kosten in ct für jeden möglichen Startindex s (Länge len(preis) - dauer + 1).

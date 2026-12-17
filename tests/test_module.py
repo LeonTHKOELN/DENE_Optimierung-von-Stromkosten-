@@ -2,9 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from dene_shift import auswertung as aw
 from dene_shift.geraete import STANDARD_GERAETE, Geraet, bester_start, kosten_je_start, zeit_zu_slot
-from dene_shift.preise import demo_preise
 from dene_shift.slp import jahresprofil, tagtyp, feiertage
 from dene_shift.tarif import Tarif, endkundenpreis, tarifstufe
 
@@ -57,26 +55,10 @@ def test_bester_start_findet_minimum_und_haelt_fenster():
     assert v2.start_opt == 6
 
 
-def test_geraet_anpassen_erhaelt_energie():
-    g = STANDARD_GERAETE["Spülmaschine"].angepasst(dauer_h=3.5)
-    assert g.dauer_slots == 14 and g.energie_kwh == pytest.approx(STANDARD_GERAETE["Spülmaschine"].energie_kwh)
-    assert g.angepasst(energie_kwh=1.5).energie_kwh == pytest.approx(1.5)
-
-
 def test_zeit_zu_slot_dst():
     idx = pd.date_range("2025-03-30", periods=96 * 2, freq="15min", tz="Europe/Berlin")
     s = zeit_zu_slot(idx, pd.Timestamp("2025-03-30"), "04:00")
     assert idx[s].hour == 4 and s == 12                    # 4 h Ortszeit = 3 h Realzeit
-
-
-def test_jahresauswertung_ersparnis_nie_negativ():
-    preis = endkundenpreis(demo_preise(JAHR), Tarif(), modul3=True)["brutto"]
-    slp = jahresprofil(JAHR, 3000)
-    g = STANDARD_GERAETE["Spülmaschine"]
-    df = aw.jahr_je_tag(preis, g, slp["tagtyp"], slp["jahreszeit"])
-    assert len(df) >= 364 and (df["ersparnis_ct"] >= -1e-9).all()
-    df_real = aw.jahr_je_tag(preis, g, slp["tagtyp"], slp["jahreszeit"], day_ahead_realistisch=True)
-    assert df_real["ersparnis_ct"].mean() <= df["ersparnis_ct"].mean() + 1e-9
 
 
 def test_preisdatei_energy_charts_und_stundenwerte(tmp_path):
@@ -108,3 +90,25 @@ def test_gemessene_profile_wie_excel():
     assert G["Waschtrockner"].energie_kwh == pytest.approx(1.94, abs=0.01)
     assert G["Spülmaschine"].energie_kwh == pytest.approx(0.88, abs=0.01)
     assert G["Waschtrockner"].dauer_slots == 12
+
+
+def test_eauto_wie_excel_und_restlast():
+    from dene_shift.geraete import STANDARD_GERAETE as G
+    e = G["E-Auto"]
+    assert e.energie_kwh == pytest.approx(5.61) and not e.im_h25 and e.profil_kw[0] == 11
+    rest = 3500 - sum(G[n].energie_kwh * G[n].zyklen_pro_woche * 365 / 7 for n in ("Waschtrockner", "Spülmaschine"))
+    assert rest == pytest.approx(3500 - 1.942 * 182.5 - 0.878 * 182.5, rel=1e-3)
+
+
+
+def test_tagesanalyse_mit_echten_preisen():
+    from dene_shift import auswertung as aw
+    from dene_shift.preise import lade_mitgeliefert
+    preis = endkundenpreis(lade_mitgeliefert(2026)[0], Tarif(), modul3=True)["brutto"]
+    slp = jahresprofil(2026, 2800)
+    geraete = list(STANDARD_GERAETE.values())
+    erg = aw.tag_konkret(preis, slp["kw"], geraete, pd.Timestamp("2026-02-10"))
+    assert len(erg.preis_ct) == 192
+    for g, v in zip(geraete, erg.verschiebungen):
+        assert v.ersparnis_ct >= 0 and v.start_opt >= v.start_ref
+        assert v.start_opt + g.dauer_slots <= v.start_ref + g.flex_stunden * 4

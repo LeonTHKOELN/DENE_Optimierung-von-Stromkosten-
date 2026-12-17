@@ -1,64 +1,46 @@
-# DENE – Lastverschiebung von Haushaltsgeräten (Kohorte 1)
+# DENE – Lastverschiebung im Haushalt (Kohorte 1)
 
-Streamlit-App für AP3–AP6: Sie zeigt für einzelne Tage, wie sich Waschmaschine, Trockner,
-Waschtrockner und Spülmaschine in die günstigsten Viertelstunden verschieben lassen und was das spart.
-
-- **Lastprofil:** BDEW H25, skaliert auf 3.500 kWh/a; die Geräte sind darin enthalten. Verschieben = Gerätelast zur geplanten Zeit abziehen, zur optimalen Zeit hinzufügen
-- **Preis:** Day-Ahead DE-LU + Preisbestandteile 2026 → Endkundenpreis brutto je Viertelstunde
-- **Schalter:** Netzentgelt Standard (fest) oder § 14a Modul 3 (NT/ST/HT, RheinNetz 2026)
-- **Geräte:** gemessene Mittelprofile (DEDDIAG Haus 12), unverändert aus der AP3-Excel
-- **Tagauswahl:** Jahreszeit × Werktag/Samstag/Sonn- und Feiertag, als konkreter Tag oder Mittelwert
-
-## Start
+Streamlit-App: Für einen gewählten Tag zeigt sie, wann Waschtrockner, Spülmaschine und
+E-Auto am günstigsten laufen und wie viel das gegenüber der geplanten Startzeit spart.
 
 ```bash
 pip install -r requirements.txt
 streamlit run app.py
-python -m pytest -q tests      # 11 Tests
+python -m pytest -q tests
 ```
 
-## Börsenpreise
+## Bedienung
 
-Die App liest alle Dateien `daten/energy_charts*<Jahr>*.csv` (Energy-Charts-Export
-„Stromproduktion und Börsenstrompreise“) und führt sie zusammen.
+- **Seitenleiste:** Jahr der Börsenpreise, Schalter § 14a Modul 3, Geräte mit geplantem Start
+  und „fertig in max. h“ (Flexibilitätsfenster).
+- **Hauptseite:** Jahreszeit, Tagtyp (Werktag / Samstag / Sonn- und Feiertag) und Datum wählen.
+  Darunter Kosten, Diagramm (Preis und Last) und Tabelle je Gerät.
 
-| Datei | Day-Ahead-Preise vorhanden |
-|---|---|
-| `energy_charts_DE-LU_2026.csv` | 01.01.–18.12.2026, 15 min (Standardjahr der App) |
-| `energy_charts_DE-LU_2025.csv` | erst ab 01.10.2025 (vorher Stundenauktion, nicht im Export) |
+## Modell
 
-Für Jan–Sep 2025 den Stunden-Export der Reihe „Day Ahead Auktion (DE-LU)“ als weitere Datei
-in `daten/` legen; Stundenwerte werden auf die vier Viertelstunden übertragen.
-Alternativ: Upload in der Seitenleiste oder Abruf über die Energy-Charts-API.
+| Baustein | Umsetzung | Quelle |
+|---|---|---|
+| Börsenpreis | Day-Ahead DE-LU, 15 min | Energy-Charts (Fraunhofer ISE), CSV-Exporte in `daten/` |
+| Endkundenpreis | (Börse + Netzentgelt + Umlagen + Stromsteuer + Konzessionsabgabe) × 1,19 | netztransparenz.de, StromStG, BDEW 2026 |
+| Netzentgelt | fest 3,78 ct/kWh oder Modul 3: NT 1,13 / ST 3,78 / HT 6,64 ct/kWh | RheinNetz, Preisblätter 2026 |
+| Haushalt | BDEW H25 als Restlast: 3.500 kWh/a minus Waschtrockner und Spülmaschine | BDEW 2025, Stromspiegel 2025 |
+| Geräte | gemessene Mittelprofile (Waschen 0,48 / Trocknen 1,46 / Waschtrockner 1,94 / Spülen 0,88 kWh) | DEDDIAG Haus 12, Wenninger et al. 2021, doi:10.1038/s41597-021-00963-2 |
+| E-Auto | 11-kW-Wallbox, 5,61 kWh/Tag, zusätzlich zum Haushalt | KBA 2025, ADAC Ecotest VW ID.7 (AP3-Excel) |
+| Optimierung | alle Startzeiten im Fenster durchrechnen, günstigste wählen | – |
 
-## Aufbau
+Grenzen: Preise im Fenster gelten als bekannt; Programme und Ladung laufen am Stück;
+nur arbeitspreisabhängige Kosten (ohne Grundpreis, Messstellenbetrieb, Modul-1-Pauschale);
+Lieferantenaufschlag 0 (ändert die Ersparnis nicht). Modul 3 gilt für Waschen/Spülen nur
+bei gemeinsamem Zähler mit der Wallbox (SteuVE nach § 14a EnWG).
 
-| Datei | Inhalt |
-|---|---|
-| `dene_shift/tarif.py` | Preisbestandteile, Modul-3-Tarifstufen, Endkundenpreis; liest `Tarif_Export` aus dem Daten-Logbuch oder `tarif.csv` |
-| `dene_shift/slp.py` | H25-Jahresprofil (Tagtyp, Feiertage NRW, Dynamisierung, Sommerzeit) |
-| `dene_shift/preise.py` | Energy-Charts-CSV/API, Datei-Upload, Demo-Preise |
-| `dene_shift/geraete.py` | Geräteprofile, Kosten aller Startzeitpunkte, bester Start |
-| `dene_shift/auswertung.py` | Tagesanalyse (konkreter/typischer Tag); Jahresfunktionen vorhanden, in der App noch nicht genutzt |
-| `app.py` | nur Oberfläche |
+## Dateien
 
-Die Fachlogik hängt nicht von Streamlit ab und kann später in Home Assistant genutzt werden.
+- `app.py` – Oberfläche
+- `dene_shift/tarif.py` – Endkundenpreis und Modul-3-Zeitfenster
+- `dene_shift/slp.py` – H25-Profil (Feiertage NRW, Sommerzeit)
+- `dene_shift/preise.py` – Energy-Charts-CSV einlesen (Stundenwerte werden auf 15 min übertragen)
+- `dene_shift/geraete.py` – Geräteprofile und günstigster Start
+- `dene_shift/auswertung.py` – Tagesanalyse
+- `daten/` – H25, Geräteprofile, E-Auto-Ladeprofil, Börsenpreise 2025 (ab 01.10.) und 2026
 
-## Methode und Grenzen
-
-- Ein Programm wird nicht unterbrochen; verschoben wird nur der Start (Startzeitvorwahl).
-  Alle zulässigen Startzeiten werden durchgerechnet, das ist für einen Block exakt optimal.
-- Fenster: vom geplanten Start bis „spätestens fertig nach X h“. Optional nur Preise,
-  die zum Planungszeitpunkt schon bekannt sind (Day-Ahead-Ergebnis gegen 13 Uhr).
-- Kosten nur arbeitspreisabhängig; Grundpreis, Messstellenbetrieb und Modul-1-Pauschale fehlen.
-- Ein konstanter Lieferantenaufschlag ändert die Ersparnis nicht (Standard: 0, offen).
-- Waschmaschine, Trockner und Spülmaschine sind keine SteuVE nach § 14a EnWG. Modul 3 gilt für
-  sie nur bei gemeinsamer Messung mit einer SteuVE (z. B. Wallbox).
-
-## Quellen und Lizenzen
-
-- BDEW H25 (2025), Datei über demandlib (DLR, MIT)
-- Wenninger, Maier, Schmidt (2021): DEDDIAG, Scientific Data 8:176, doi:10.1038/s41597-021-00963-2 (CC BY 4.0)
-- Energy-Charts, Fraunhofer ISE (Lizenzhinweis der Datenreihe im Logbuch vermerken)
-- Umlagen 2026: netztransparenz.de; Stromsteuer: StromStG § 3; Konzessionsabgabe Ø: BDEW-Strompreisanalyse 2026
-- Netzentgelte und Zeitfenster: RheinNetz GmbH, Preisblätter Strom 2026
+Lizenzen: Code MIT; H25 über demandlib (MIT); DEDDIAG CC BY 4.0; Energy-Charts laut Datenreihe.
