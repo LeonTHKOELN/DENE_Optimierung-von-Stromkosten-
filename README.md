@@ -6,7 +6,7 @@ Waschtrockner und Spülmaschine in die günstigsten Viertelstunden verschieben l
 - **Lastprofil:** BDEW H25, skaliert auf 3.500 kWh/a; die Geräte sind darin enthalten. Verschieben = Gerätelast zur geplanten Zeit abziehen, zur optimalen Zeit hinzufügen
 - **Preis:** Day-Ahead DE-LU + Preisbestandteile 2026 → Endkundenpreis brutto je Viertelstunde
 - **Schalter:** Netzentgelt Standard (fest) oder § 14a Modul 3 (NT/ST/HT, RheinNetz 2026)
-- **Geräte:** gemessene Form (DEDDIAG Haus 12), Energie und Laufzeit laut Bosch-Datenblatt (AP3-Excel)
+- **Geräte:** gemessene Mittelprofile (DEDDIAG Haus 12), unverändert aus der AP3-Excel
 - **Tagauswahl:** Jahreszeit × Werktag/Samstag/Sonn- und Feiertag, als konkreter Tag oder Mittelwert
 
 ## Start

@@ -16,7 +16,7 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 from dene_shift import auswertung as aw
-from dene_shift.geraete import DT_H, PROFILSAETZE, Geraet
+from dene_shift.geraete import DT_H, STANDARD_GERAETE, Geraet
 from dene_shift.preise import demo_preise, kombiniere, lade_energy_charts, lade_mitgeliefert, lies_preisdatei
 from dene_shift.slp import TAGTYP_NAME, jahresprofil
 from dene_shift.tarif import Tarif, endkundenpreis, tarif_aus_csv, tarif_aus_excel
@@ -126,29 +126,24 @@ st.caption("BDEW-Standardlastprofil H25 + Day-Ahead-Börsenpreis + Preisbestandt
            "Verschoben wird der Startzeitpunkt ganzer Programme (Startzeitvorwahl).")
 
 with st.expander("🧺 Geräte: Startzeit, Flexibilität, Verbrauch", expanded=True):
-    satz_name = st.radio("Geräteprofile", list(PROFILSAETZE), horizontal=True, key="profilsatz")
-    satz = PROFILSAETZE[satz_name]
-    k = "m" if satz_name.startswith("Gemessen") else "d"          # eigene Widget-Werte je Profilsatz
     geraete: list[Geraet] = []
     kopf = st.columns([1.4, 1, 1, 1, 1])
     for c, txt in zip(kopf, ["Gerät", "Startzeit (Referenz)", "Spätestens fertig nach (h)",
-                             "kWh je Zyklus", "Dauer (h)"]):
+                             "kWh je Zyklus (gemessen)", "Dauer (h)"]):
         c.markdown(f"**{txt}**")
-    for name, g0 in satz.items():
+    for name, g0 in STANDARD_GERAETE.items():
         c = st.columns([1.4, 1, 1, 1, 1])
-        aktiv = c[0].checkbox(name, value=name in ("Waschtrockner", "Spülmaschine"), key=f"a_{k}_{name}")
+        aktiv = c[0].checkbox(name, value=name in ("Waschtrockner", "Spülmaschine"), key=f"a_{name}")
         h0, m0 = (int(x) for x in g0.standard_start.split(":"))
-        start = c[1].time_input("Start", time(h0, m0), step=900, key=f"s_{k}_{name}", label_visibility="collapsed")
-        flex = c[2].slider("Flex", 0.0, 24.0, g0.flex_stunden, 0.25, key=f"f_{k}_{name}", label_visibility="collapsed")
-        kwh = c[3].number_input("kWh", 0.1, 10.0, round(g0.energie_kwh, 2), 0.05, key=f"e_{k}_{name}",
-                                label_visibility="collapsed")
-        dauer = c[4].number_input("h", 0.25, 12.0, g0.dauer_h, 0.25, key=f"d_{k}_{name}", label_visibility="collapsed")
+        start = c[1].time_input("Start", time(h0, m0), step=900, key=f"s_{name}", label_visibility="collapsed")
+        flex = c[2].slider("Flex", 0.0, 24.0, g0.flex_stunden, 0.25, key=f"f_{name}", label_visibility="collapsed")
+        c[3].markdown(f"{g0.energie_kwh:.2f}".replace(".", ","))
+        c[4].markdown(f"{g0.dauer_h:.2f}".replace(".", ","))
         if aktiv:
-            g = g0.angepasst(dauer_h=dauer).angepasst(energie_kwh=kwh)
-            geraete.append(replace(g, standard_start=start.strftime("%H:%M"), flex_stunden=flex))
-    st.caption("Gemessen = Mittel typischer Zyklen aus DEDDIAG Haus 12 (Wenninger et al. 2021). Datenblatt angepasst = "
-               "gemessene Form, gestreckt/skaliert auf Bosch-Datenblatt (AP3-Excel). Die Geräte sind im H25 enthalten; verschoben wird ihr Lastanteil von der geplanten "
-               "zur optimalen Startzeit. Waschtrockner und Waschmaschine + Trockner nicht gleichzeitig aktivieren.")
+            geraete.append(replace(g0, standard_start=start.strftime("%H:%M"), flex_stunden=flex))
+    st.caption("Profile: gemessene Mittel typischer Zyklen, DEDDIAG Haus 12 (Wenninger et al. 2021), unverändert aus "
+               "der AP3-Excel. Die Geräte sind im H25 enthalten; verschoben wird ihr Lastanteil von der geplanten zur "
+               "optimalen Startzeit. Waschtrockner und Waschmaschine + Trockner nicht gleichzeitig aktivieren.")
 
 if not geraete:
     st.warning("Mindestens ein Gerät aktivieren.")
@@ -286,7 +281,7 @@ with tab_info:
 
 **Annahmen, die ihr prüfen solltet**
 - Lieferantenaufschlag steht auf {tarif.lieferant_aufschlag:.2f} ct/kWh. Ein konstanter Aufschlag ändert die **Ersparnis** nicht, nur die absoluten Kosten.
-- Geräteprofile: gemessene Form (DEDDIAG Haus 12, Wenninger et al. 2021, CC BY 4.0), gestreckt und skaliert auf Datenblatt-Laufzeit und -Energie (Bosch WNG24442, SMS6ECW00E) – wie in eurer AP3-Excel.
+- Geräteprofile: gemessene Mittel typischer Zyklen (DEDDIAG Haus 12, Wenninger et al. 2021, CC BY 4.0), unverändert aus der AP3-Excel: Waschen 0,48 kWh, Trocknen 1,46 kWh, Waschen+Trocknen 1,94 kWh, Spülmaschine 0,88 kWh.
 - Waschmaschine, Trockner und Spülmaschine sind **keine** steuerbaren Verbrauchseinrichtungen nach § 14a EnWG. Modul 3 gilt für sie nur, wenn im Haushalt eine SteuVE (z. B. Wallbox, Wärmepumpe) über denselben Zähler abgerechnet wird.
 - Ohne „Nur bekannte Day-Ahead-Preise“ wird perfekte Preisvoraussicht angenommen (Obergrenze der Ersparnis).
 

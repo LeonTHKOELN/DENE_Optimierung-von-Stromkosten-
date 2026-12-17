@@ -58,8 +58,8 @@ def test_bester_start_findet_minimum_und_haelt_fenster():
 
 
 def test_geraet_anpassen_erhaelt_energie():
-    g = STANDARD_GERAETE["Spülmaschine"].angepasst(dauer_h=2.0)
-    assert g.dauer_slots == 8 and g.energie_kwh == pytest.approx(STANDARD_GERAETE["Spülmaschine"].energie_kwh)
+    g = STANDARD_GERAETE["Spülmaschine"].angepasst(dauer_h=3.5)
+    assert g.dauer_slots == 14 and g.energie_kwh == pytest.approx(STANDARD_GERAETE["Spülmaschine"].energie_kwh)
     assert g.angepasst(energie_kwh=1.5).energie_kwh == pytest.approx(1.5)
 
 
@@ -102,7 +102,7 @@ def test_fehlender_boersenpreis_bleibt_fehlend():
 
 
 def test_gemessene_profile_wie_excel():
-    from dene_shift.geraete import GEMESSENE_GERAETE as G
+    from dene_shift.geraete import STANDARD_GERAETE as G
     assert G["Waschmaschine"].energie_kwh == pytest.approx(0.48, abs=0.01)
     assert G["Wäschetrockner"].energie_kwh == pytest.approx(1.46, abs=0.01)
     assert G["Waschtrockner"].energie_kwh == pytest.approx(1.94, abs=0.01)

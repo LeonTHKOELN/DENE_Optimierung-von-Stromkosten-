@@ -9,7 +9,7 @@ werden per Faltung exakt berechnet und das Minimum gewählt (vollständige Enume
 Das ist für einen einzelnen, nicht unterbrechbaren Block global optimal; ein LP/MILP ist
 dafür nicht nötig.
 
-Standardprofile: gemessene Form (DEDDIAG) mit Energie/Laufzeit laut Datenblatt, siehe unten.
+Standardprofile: gemessene Mittelprofile (DEDDIAG), unverändert, siehe unten.
 """
 from __future__ import annotations
 
@@ -60,14 +60,10 @@ class Geraet:
 
 
 # --- Standardgeräte ----------------------------------------------------------------
-# Form: gemessene Mittelprofile (DEDDIAG Haus 12; Wenninger, Maier, Schmidt 2021,
-#   Scientific Data 8:176, doi:10.1038/s41597-021-00963-2, CC BY 4.0) aus der Projekt-Excel
-#   "Verbraeuche_Haushalt_AP3.xlsx", Blatt "Lastprofile".
-# Energie und Laufzeit: Datenblätter (Excel-Blatt "Verbräuche"):
-#   Waschtrockner Bosch WNG24442: Waschen+Trocknen 3,06 kWh / 8,67 h; nur Waschen 0,49 kWh / 3,75 h
-#   Spülmaschine Bosch SMS6ECW00E: 0,65 kWh / 3,58 h
-# "angepasst" = gemessene Form auf Datenblatt-Laufzeit gestreckt und auf Datenblatt-Energie skaliert.
-# Trockner allein = Trocknungsteil des Waschtrockners (Differenz Waschen+Trocknen minus Waschen).
+# Gemessene Mittelprofile, unverändert übernommen: DEDDIAG Haus 12 (Wenninger, Maier, Schmidt
+# 2021, Scientific Data 8:176, doi:10.1038/s41597-021-00963-2, CC BY 4.0), Projekt-Excel
+# "Verbraeuche_Haushalt_AP3.xlsx", Blatt "Lastprofile". Energie: Waschen 0,48 kWh,
+# Trocknen 1,46 kWh, Waschen+Trocknen 1,94 kWh, Spülmaschine 0,88 kWh.
 DATEI_PROFILE = Path(__file__).resolve().parents[1] / "daten" / "geraeteprofile_deddiag_haus12.csv"
 DATEI_STARTZEITEN = Path(__file__).resolve().parents[1] / "daten" / "startzeiten_deddiag_haus12.csv"
 NUTZUNGEN_PRO_WOCHE = 182.5 / 365 * 7          # "alle 2 Tage" = 182,5 Nutzungen/a
@@ -80,20 +76,6 @@ def _gemessen(spalte: str) -> tuple[float, ...]:
 
 
 def _standard_geraete() -> dict[str, Geraet]:
-    wasch = Geraet("_", _gemessen("waschen_kw"), 0).angepasst(dauer_h=3.75, energie_kwh=0.49)
-    trock = Geraet("_", _gemessen("trocknen_kw"), 0).angepasst(dauer_h=8.75 - 3.75, energie_kwh=3.06 - 0.49)
-    spuel = Geraet("_", _gemessen("spuelen_kw"), 0).angepasst(dauer_h=3.5, energie_kwh=0.65)
-    w = NUTZUNGEN_PRO_WOCHE
-    return {
-        "Waschmaschine": replace(wasch, name="Waschmaschine", zyklen_pro_woche=w, standard_start="09:00"),
-        "Wäschetrockner": replace(trock, name="Wäschetrockner", zyklen_pro_woche=w, standard_start="13:00"),
-        "Waschtrockner": Geraet("Waschtrockner", wasch.profil_kw + trock.profil_kw, w, "09:00", 24.0),
-        "Spülmaschine": replace(spuel, name="Spülmaschine", zyklen_pro_woche=w, standard_start="08:00"),
-    }
-
-
-def _gemessene_geraete() -> dict[str, Geraet]:
-    """Profile unverändert wie gemessen (DEDDIAG Haus 12, Mittel typischer Zyklen)."""
     w = NUTZUNGEN_PRO_WOCHE
     return {
         "Waschmaschine": Geraet("Waschmaschine", _gemessen("waschen_kw"), w, "09:00"),
@@ -103,10 +85,7 @@ def _gemessene_geraete() -> dict[str, Geraet]:
     }
 
 
-STANDARD_GERAETE: dict[str, Geraet] = _standard_geraete()     # Form gemessen, Datenblatt-Werte
-GEMESSENE_GERAETE: dict[str, Geraet] = _gemessene_geraete()   # rein gemessen
-PROFILSAETZE = {"Gemessen (DEDDIAG Haus 12)": GEMESSENE_GERAETE,
-                "Datenblatt angepasst (Bosch, Form gemessen)": STANDARD_GERAETE}
+STANDARD_GERAETE: dict[str, Geraet] = _standard_geraete()
 
 # Welche gemessene Startverteilung zu welchem Gerät gehört
 STARTVERTEILUNG_SPALTE = {"Waschmaschine": "waschmaschine", "Wäschetrockner": "trockner",
