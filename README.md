@@ -3,7 +3,7 @@
 Streamlit-App für AP3–AP6: Sie zeigt für einzelne Tage, wie sich Waschmaschine, Trockner,
 Waschtrockner und Spülmaschine in die günstigsten Viertelstunden verschieben lassen und was das spart.
 
-- **Lastprofil:** BDEW H25, skaliert auf 3.500 kWh/a minus Geräteverbrauch (Restlast)
+- **Lastprofil:** BDEW H25, skaliert auf 3.500 kWh/a; die Geräte sind darin enthalten. Verschieben = Gerätelast zur geplanten Zeit abziehen, zur optimalen Zeit hinzufügen
 - **Preis:** Day-Ahead DE-LU + Preisbestandteile 2026 → Endkundenpreis brutto je Viertelstunde
 - **Schalter:** Netzentgelt Standard (fest) oder § 14a Modul 3 (NT/ST/HT, RheinNetz 2026)
 - **Geräte:** gemessene Form (DEDDIAG Haus 12), Energie und Laufzeit laut Bosch-Datenblatt (AP3-Excel)
