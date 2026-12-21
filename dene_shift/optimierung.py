@@ -1,0 +1,96 @@
+"""Gemeinsame Optimierung aller Geräte als MILP (PuLP 2.x mit mitgeliefertem CBC-Solver).
+
+Zeitdiskret, Δt = 15 min, Horizont = übergebene Preise (in der App: Tag + Folgetag = 192 Schritte).
+
+Entscheidungsvariablen
+    y[g, s] ∈ {0, 1}   Gerät g (fester Lastblock, nicht unterbrechbar) startet in Viertelstunde s
+    p[t]    ∈ [0, P]   Ladeleistung E-Auto in Viertelstunde t (nur bei ``eauto_flexibel``)
+
+Zielfunktion
+    min Σ_t preis[t] · (Last aller Geräte)[t] · Δt                      [ct]
+
+Nebenbedingungen
+    Σ_s y[g, s] = 1                         jedes Blockgerät startet genau einmal im Fenster
+    Σ_t p[t] · Δt = E_Auto                  E-Auto bekommt die nötige Energie im Fenster
+    Grundlast[t] + Σ Geräte[t] ≤ Grenze     optionale Leistungsgrenze (Hausanschluss)
+
+Ohne Leistungsgrenze und mit E-Auto als Block liefert das Modell dieselben Kosten wie die
+Enumeration in ``geraete.bester_start`` (Validierungstest).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+import pulp
+
+from .geraete import DT_H, Geraet
+
+
+@dataclass
+class Fenster:
+    """Zulässiger Zeitraum je Gerät (Indizes im Preis-Array, Ende exklusiv)."""
+    start: int
+    ende: int
+
+
+@dataclass
+class OptErgebnis:
+    status: str                       # "Optimal", "Infeasible", …
+    last_kw: dict[str, np.ndarray]    # optimierter Lastgang je Gerät
+    kosten_ct: dict[str, float]       # Kosten je Gerät
+
+
+def optimiere(preis_ct: np.ndarray, geraete: list[Geraet], fenster: list[Fenster],
+              grundlast_kw: np.ndarray | None = None, grenze_kw: float | None = None,
+              eauto_flexibel: bool = False, zeitlimit_s: float = 20) -> OptErgebnis:
+    """Löst das MILP für alle Geräte gemeinsam. Siehe Moduldocstring."""
+    n = len(preis_ct)
+    preis = np.nan_to_num(np.asarray(preis_ct, dtype=float), nan=1e4)   # fehlende Preise meiden
+    m = pulp.LpProblem("lastverschiebung", pulp.LpMinimize)
+    last_ausdruck: dict[str, list] = {}
+
+    for g, f in zip(geraete, fenster):
+        ende = min(f.ende, n)
+        if g.name == "E-Auto" and eauto_flexibel:
+            pmax = max(g.profil_kw)
+            p = [pulp.LpVariable(f"p_{t}", 0, pmax) if f.start <= t < ende else 0 for t in range(n)]
+            m += pulp.lpSum(p[t] * DT_H for t in range(f.start, ende)) == g.energie_kwh, "E_Auto_Energie"
+            last_ausdruck[g.name] = p
+            continue
+        d = g.dauer_slots
+        starts = list(range(f.start, max(f.start, ende - d) + 1))
+        starts = [s for s in starts if s + d <= n]
+        y = {s: pulp.LpVariable(f"y_{g.name}_{s}".replace(" ", "_").replace("-", "_"), cat="Binary")
+             for s in starts}
+        m += pulp.lpSum(y.values()) == 1, f"Start_{g.name}".replace(" ", "_").replace("-", "_")
+        profil = np.asarray(g.profil_kw)
+        last = [[] for _ in range(n)]
+        for s, var in y.items():
+            for k, pk in enumerate(profil):
+                if pk:
+                    last[s + k].append(pk * var)
+        last_ausdruck[g.name] = [pulp.lpSum(x) if x else 0 for x in last]
+
+    m += pulp.lpSum(preis[t] * DT_H * pulp.lpSum(l[t] for l in last_ausdruck.values())
+                    for t in range(n))
+
+    if grenze_kw is not None:
+        basis = np.zeros(n) if grundlast_kw is None else np.asarray(grundlast_kw, dtype=float)
+        for t in range(n):
+            summe = pulp.lpSum(l[t] for l in last_ausdruck.values())
+            if isinstance(summe, (int, float)) and summe == 0:
+                continue
+            m += summe + float(basis[t]) <= grenze_kw, f"Grenze_{t}"
+
+    m.solve(pulp.PULP_CBC_CMD(msg=False, timeLimit=zeitlimit_s))
+    status = pulp.LpStatus[m.status]
+    last_kw, kosten = {}, {}
+    for name, ausdruck in last_ausdruck.items():
+        werte = np.array([pulp.value(a) if not isinstance(a, (int, float)) else a for a in ausdruck],
+                         dtype=float)
+        werte = np.nan_to_num(werte)
+        werte[np.abs(werte) < 1e-9] = 0.0
+        last_kw[name] = werte
+        kosten[name] = float(np.sum(np.nan_to_num(preis_ct) * werte) * DT_H)
+    return OptErgebnis(status, last_kw, kosten)

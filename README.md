@@ -26,7 +26,7 @@ python -m pytest -q tests
 | Haushalt | BDEW H25 als Restlast: 3.500 kWh/a minus Waschtrockner und Spülmaschine | BDEW 2025, Stromspiegel 2025 |
 | Geräte | gemessene Mittelprofile (Waschen 0,48 / Trocknen 1,46 / Waschtrockner 1,94 / Spülen 0,88 kWh) | DEDDIAG Haus 12, Wenninger et al. 2021, doi:10.1038/s41597-021-00963-2 |
 | E-Auto | Reichweite in km wählbar (31 km/Tag bis 425 km = Akku voll); Energie = km × 18,1 kWh/100 km; 11-kW-Wallbox; zusätzlich zum Haushalt | KBA 2025, ADAC Ecotest, VW Newsroom (77 kWh netto) |
-| Optimierung | alle Startzeiten im Fenster durchrechnen, günstigste wählen | – |
+| Optimierung | ohne Leistungsgrenze: alle Startzeiten je Gerät durchrechnen (Enumeration). Mit Leistungsgrenze oder flexibel ladendem E-Auto: gemeinsames MILP (PuLP 2.x, Solver CBC) | – |
 
 Grenzen: Preise im Fenster gelten als bekannt; Programme und Ladung laufen am Stück;
 nur arbeitspreisabhängige Kosten (ohne Grundpreis, Messstellenbetrieb, Modul-1-Pauschale);
@@ -40,6 +40,7 @@ bei gemeinsamem Zähler mit der Wallbox (SteuVE nach § 14a EnWG).
 - `dene_shift/slp.py` – H25-Profil (Feiertage NRW, Sommerzeit)
 - `dene_shift/preise.py` – Energy-Charts-CSV einlesen (Stundenwerte werden auf 15 min übertragen)
 - `dene_shift/geraete.py` – Geräteprofile und günstigster Start
+- `dene_shift/optimierung.py` – MILP für alle Geräte gemeinsam (Leistungsgrenze, E-Auto 0–11 kW)
 - `dene_shift/auswertung.py` – Tagesanalyse
 - `daten/` – H25, Geräteprofile, Börsenpreise 2025 (ab 01.10.) und 2026
 

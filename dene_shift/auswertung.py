@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from .geraete import DT_H, Geraet, Verschiebung, bester_start, lastgang, zeit_zu_slot
+from .optimierung import Fenster, optimiere
 
 SLOTS_TAG = 96
 BEKANNT_AB_STUNDE = 13
@@ -36,26 +37,46 @@ class TagesErgebnis:
     grundlast_kw: np.ndarray         # SLP-Rest, 2 Tage
     verschiebungen: list[Verschiebung]
     geraete: list[Geraet]
+    verfahren: str = "Enumeration"
+    status: str = "Optimal"
+    opt_last_kw: dict[str, np.ndarray] | None = None   # nur beim MILP gesetzt
 
     def lastgang_kw(self, optimiert: bool) -> dict[str, np.ndarray]:
+        if optimiert and self.opt_last_kw is not None:
+            return self.opt_last_kw
         n = len(self.preis_ct)
         return {g.name: lastgang(n, g, v.start_opt if optimiert else v.start_ref)
                 for g, v in zip(self.geraete, self.verschiebungen)}
 
+    def kosten_ct(self, optimiert: bool) -> dict[str, float]:
+        return {n: float(np.nansum(self.preis_ct * p) * DT_H) for n, p in self.lastgang_kw(optimiert).items()}
+
 
 def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet],
-                tag: pd.Timestamp, day_ahead_realistisch: bool = False) -> TagesErgebnis:
-    """Analyse für einen Kalendertag mit echten Preisen von Tag D und D+1."""
+                tag: pd.Timestamp, day_ahead_realistisch: bool = False,
+                grenze_kw: float | None = None, eauto_flexibel: bool = False) -> TagesErgebnis:
+    """Analyse für einen Kalendertag mit echten Preisen von Tag D und D+1.
+
+    Ohne Leistungsgrenze und mit E-Auto als Block: Enumeration je Gerät (exakt).
+    Mit Leistungsgrenze oder flexibel ladendem E-Auto: gemeinsames MILP (``optimierung.py``).
+    """
     idx = preis_brutto.index
     i0 = zeit_zu_slot(idx, tag, "00:00")
     i1 = zeit_zu_slot(idx, tag + pd.Timedelta(days=1), "00:00")
     i2 = zeit_zu_slot(idx, tag + pd.Timedelta(days=2), "00:00")
     preis = preis_brutto.to_numpy()[i0:i2]
     last = slp_kw.to_numpy()[i0:i2]
-    versch = []
+    versch, fenster = [], []
     for g in geraete:
         s = zeit_zu_slot(idx, tag, g.standard_start) - i0
         h = int(g.standard_start[:2]) + int(g.standard_start[3:5]) / 60
-        ende = fenster_ende(s, g, i1 - i0, i2 - i0, h, day_ahead_realistisch)
+        ende = max(fenster_ende(s, g, i1 - i0, i2 - i0, h, day_ahead_realistisch), s + g.dauer_slots)
         versch.append(bester_start(preis, g, s, ende))
-    return TagesErgebnis(idx[i0:i2], preis, last, versch, geraete)
+        fenster.append(Fenster(s, ende))
+    erg = TagesErgebnis(idx[i0:i2], preis, last, versch, geraete)
+    if geraete and (grenze_kw is not None or (eauto_flexibel and any(g.name == "E-Auto" for g in geraete))):
+        opt = optimiere(preis, geraete, fenster, last, grenze_kw, eauto_flexibel)
+        erg.verfahren, erg.status = "MILP", opt.status
+        if opt.status == "Optimal":
+            erg.opt_last_kw = opt.last_kw
+    return erg

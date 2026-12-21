@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import time
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 from plotly.subplots import make_subplots
@@ -54,7 +55,13 @@ with st.sidebar:
     festpreis = st.number_input("Festpreis-Tarif zum Vergleich (ct/kWh brutto)", 10.0, 80.0, 37.0, 0.5,
                                 help="Standard: BDEW-Strompreisanalyse 2026, Ø Haushaltsstrompreis 37,0 ct/kWh "
                                      "(enthält den Grundpreis anteilig – der dynamische Preis hier nicht).")
+    st.subheader("Leistungsgrenze")
+    grenze_an = st.checkbox("Hausanschluss begrenzen", value=False, key="grenze_an",
+                            help="Haushalt + Geräte dürfen diese Leistung nicht überschreiten. "
+                                 "Dann werden alle Geräte gemeinsam optimiert (MILP).")
+    grenze_kw = st.number_input("Grenze (kW)", 2.0, 50.0, 11.0, 0.5, key="grenze") if grenze_an else None
     st.subheader("Geräte")
+    eauto_flex = False
     geraete = []
     for name, g in STANDARD_GERAETE.items():
         if not st.checkbox(name, value=name in ("Waschtrockner", "Spülmaschine", "E-Auto"), key=f"a_{name}"):
@@ -64,10 +71,14 @@ with st.sidebar:
                            help=f"{EAUTO_KM_PRO_TAG} km = Tagesfahrleistung (KBA), {EAUTO_KM_MAX} km = Akku voll "
                                 "(77 kWh netto, 18,1 kWh/100 km)")
             g = eauto(km)
+            eauto_flex = st.checkbox("Ladung aufteilen und drosseln (0–11 kW)", value=False, key="evflex",
+                                     help="Aus: lädt am Stück mit 11 kW. An: das MILP verteilt die Ladung "
+                                          "auf die günstigsten Viertelstunden bis zur Abfahrt.")
         h, m = (int(x) for x in g.standard_start.split(":"))
         c1, c2 = st.columns(2)
         start = c1.time_input("Start geplant", time(h, m), step=900, key=f"s_{name}")
-        flex = c2.number_input("fertig in max. h", 0.0, 24.0, g.flex_stunden, 0.5, key=f"f_{name}")
+        flex = c2.number_input("Abfahrt nach h" if name == "E-Auto" else "fertig in max. h",
+                               0.0, 24.0, g.flex_stunden, 0.5, key=f"f_{name}")
         geraete.append(replace(g, standard_start=start.strftime("%H:%M"), flex_stunden=flex))
         st.caption(f"{g.energie_kwh:.2f} kWh, {g.dauer_h:.2f} h".replace(".", ","))
 
@@ -94,12 +105,16 @@ if not tage:
 tag = st.select_slider("Datum", options=tage, value=tage[len(tage) // 2],
                        format_func=lambda d: d.strftime("%a %d.%m.%Y"))
 
-erg = aw.tag_konkret(preis, slp["kw"], geraete, pd.Timestamp(tag))
+erg = aw.tag_konkret(preis, slp["kw"], geraete, pd.Timestamp(tag), grenze_kw=grenze_kw, eauto_flexibel=eauto_flex)
+if erg.verfahren == "MILP" and erg.status != "Optimal":
+    st.error(f"Mit der Leistungsgrenze von {grenze_kw:.1f} kW gibt es keine zulässige Lösung "
+             f"(Solver-Status: {erg.status}). Grenze erhöhen oder Zeitfenster verlängern. "
+             "Angezeigt wird die Lösung ohne Grenze.")
 x = erg.index.tz_localize(None)
 
 # ---------------------------------------------------------------- Kennzahlen
-ref = sum(v.kosten_ref_ct for v in erg.verschiebungen)
-opt = sum(v.kosten_opt_ct for v in erg.verschiebungen)
+kosten_ref, kosten_opt = erg.kosten_ct(False), erg.kosten_ct(True)
+ref, opt = sum(kosten_ref.values()), sum(kosten_opt.values())
 kwh_geraete = sum(g.energie_kwh for g in erg.geraete)
 fest = kwh_geraete * festpreis
 if geraete:
@@ -181,6 +196,9 @@ fig.add_scatter(x=x, y=haushalt_geplant, name="Restlast + gemessene Geräte (gep
 fig.add_scatter(x=x, y=erg.grundlast_kw + sum(last_ref.values()), name="wie geplant",
                 line=dict(color="#222", dash="dash", width=1.5, shape="hv"), row=2, col=1)
 fig.add_vline(x=x[96], line=dict(color="#999", dash="dot"))
+if grenze_kw is not None and geraete:
+    fig.add_hline(y=grenze_kw, line=dict(color="#d1495b", width=1.5, dash="dashdot"), row=2, col=1,
+                  annotation_text=f"Leistungsgrenze {grenze_kw:.1f} kW", annotation_position="top left")
 # Day-Ahead-Auktion (EPEX, Gebotsschluss 12:00): Preise für den Folgetag stehen gegen 13:00 Uhr fest.
 bekannt = pd.Timestamp(tag) + pd.Timedelta(hours=13)
 fig.add_vrect(x0=x[0], x1=bekannt, fillcolor="#2a78d6", opacity=0.06, line_width=0)
@@ -199,16 +217,31 @@ fig.update_yaxes(title_text="Leistung in kW", row=3, col=1)
 st.plotly_chart(fig, width="stretch")
 
 # ---------------------------------------------------------------- Tabelle
+def _zeitraum(p: "np.ndarray") -> str:
+    an = np.flatnonzero(p > 1e-6)
+    if len(an) == 0:
+        return "–"
+    von, bis = erg.index[an[0]], erg.index[an[-1]] + pd.Timedelta(minutes=15)
+    luecke = len(an) < an[-1] - an[0] + 1
+    return f"{von:%a %H:%M}–{bis:%H:%M}" + (" (mit Pausen)" if luecke else "")
+
+
 if geraete:
+    last_ref_t, last_opt_t = erg.lastgang_kw(False), erg.lastgang_kw(True)
+    gesamt_ref = erg.grundlast_kw + sum(last_ref_t.values())
+    gesamt_opt = erg.grundlast_kw + sum(last_opt_t.values())
+    st.caption(f"Verfahren: **{erg.verfahren}**"
+               + (f" · Leistungsgrenze {grenze_kw:.1f} kW" if grenze_kw else "")
+               + f" · Höchstlast wie geplant {gesamt_ref.max():.1f} kW → optimiert {gesamt_opt.max():.1f} kW")
     st.dataframe(pd.DataFrame([{
         "Gerät": g.name,
-        "Start geplant": erg.index[v.start_ref].strftime("%a %H:%M"),
-        "Start optimal": erg.index[v.start_opt].strftime("%a %H:%M"),
+        "Läuft geplant": _zeitraum(last_ref_t[g.name]),
+        "Läuft optimal": _zeitraum(last_opt_t[g.name]),
         "kWh": round(g.energie_kwh, 2),
-        "Kosten geplant (ct)": round(v.kosten_ref_ct, 1),
-        "Kosten optimal (ct)": round(v.kosten_opt_ct, 1),
-        "Ersparnis (ct)": round(v.ersparnis_ct, 1),
-    } for g, v in zip(erg.geraete, erg.verschiebungen)]), hide_index=True, width="stretch")
+        "Kosten geplant (ct)": round(kosten_ref[g.name], 1),
+        "Kosten optimal (ct)": round(kosten_opt[g.name], 1),
+        "Ersparnis (ct)": round(kosten_ref[g.name] - kosten_opt[g.name], 1),
+    } for g in erg.geraete]), hide_index=True, width="stretch")
 
 with st.expander("So wird gerechnet"):
     st.markdown(f"""
@@ -223,7 +256,12 @@ with st.expander("So wird gerechnet"):
   mit den Geräten als glattem Mittelwert vieler Haushalte. Zum Vergleich mit Restlast + echten Geräteprofilen.
 - **Geräte:** gemessene Mittelprofile, DEDDIAG Haus 12 (Wenninger et al. 2021). **E-Auto:** VW ID.7 Pro,
   18,1 kWh/100 km inkl. Ladeverluste (ADAC), Akku 77 kWh netto, 11-kW-Wallbox; Ladeenergie = km × 0,181 kWh.
-- **Optimal** = günstigster Start zwischen geplantem Start und „fertig in max. h“. Programme laufen ohne Unterbrechung.
+- **Optimal (Enumeration)** = günstigster Start zwischen geplantem Start und „fertig in max. h“, je Gerät einzeln.
+  Programme laufen ohne Unterbrechung.
+- **Optimal (MILP)** – sobald eine Leistungsgrenze gesetzt ist oder das E-Auto die Ladung aufteilen darf: alle Geräte
+  werden gemeinsam optimiert (PuLP, Solver CBC). Waschgeräte bleiben feste Blöcke (Binärvariable je Startzeit),
+  das E-Auto lädt je Viertelstunde 0–11 kW bis zur Abfahrt. Ohne Grenze und mit E-Auto als Block liefert das MILP
+  dieselben Kosten wie die Enumeration (automatischer Test).
 - Die Preise im Fenster gelten als bekannt. Tatsächlich stehen die Preise des Folgetags erst nach der Day-Ahead-Auktion
   gegen 13:00 Uhr fest (blaue Linie). Wer vorher plant, kennt nur die Preise bis Mitternacht (blau hinterlegt). Die Wallbox ist eine steuerbare Verbrauchseinrichtung nach § 14a;
   Waschmaschine, Trockner und Spülmaschine sind es nicht (Modul 3 gilt für sie nur bei gemeinsamem Zähler).

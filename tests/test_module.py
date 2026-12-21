@@ -121,3 +121,36 @@ def test_eauto_reichweite_voll():
     e = eauto(EAUTO_KM_MAX)
     assert e.energie_kwh == pytest.approx(EAUTO_KM_MAX * 0.181) and e.energie_kwh <= 77
     assert max(e.profil_kw) == 11 and e.dauer_h == pytest.approx(7.0)
+
+
+def test_milp_gleich_enumeration_ohne_grenze():
+    from dene_shift.optimierung import Fenster, optimiere
+    from dene_shift.geraete import bester_start
+    rng = np.random.default_rng(3)
+    preis = rng.uniform(5, 40, 192)
+    geraete = [STANDARD_GERAETE[n] for n in ("Waschtrockner", "Spülmaschine", "E-Auto")]
+    fenster = [Fenster(36, 36 + 96), Fenster(32, 32 + 96), Fenster(72, 72 + 52)]
+    opt = optimiere(preis, geraete, fenster)
+    enum = sum(bester_start(preis, g, f.start, f.ende).kosten_opt_ct for g, f in zip(geraete, fenster))
+    assert opt.status == "Optimal" and sum(opt.kosten_ct.values()) == pytest.approx(enum, rel=1e-6)
+
+
+def test_milp_beispiel_6_viertelstunden():
+    """Handbeispiel aus der Projektdoku: E-Auto 5,5 kWh flexibel + Waschmaschine 2x2 kW, Grenze 11 kW."""
+    from dene_shift.geraete import Geraet
+    from dene_shift.optimierung import Fenster, optimiere
+    preis = np.array([30, 25, 10, 8, 12, 28.0])
+    auto = Geraet("E-Auto", (11.0, 11.0), 7)
+    wm = Geraet("Waschmaschine", (2.0, 2.0), 3)
+    ohne = optimiere(preis, [auto, wm], [Fenster(0, 6)] * 2, eauto_flexibel=True)
+    mit = optimiere(preis, [auto, wm], [Fenster(0, 6)] * 2, eauto_flexibel=True, grenze_kw=11)
+    assert sum(ohne.kosten_ct.values()) == pytest.approx(58.5)
+    assert sum(mit.kosten_ct.values()) == pytest.approx(61.5)
+    gesamt = mit.last_kw["E-Auto"] + mit.last_kw["Waschmaschine"]
+    assert gesamt.max() <= 11 + 1e-6 and mit.last_kw["E-Auto"].sum() * 0.25 == pytest.approx(5.5)
+
+
+def test_milp_grenze_unerfuellbar():
+    from dene_shift.optimierung import Fenster, optimiere
+    opt = optimiere(np.ones(8), [STANDARD_GERAETE["E-Auto"]], [Fenster(0, 8)], grenze_kw=5)
+    assert opt.status != "Optimal"
