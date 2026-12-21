@@ -45,7 +45,7 @@ def lastprofil(jahr: int, kwh: float) -> pd.DataFrame:
 # ---------------------------------------------------------------- Einstellungen
 st.title("Lastverschiebung mit dynamischem Stromtarif")
 st.caption("Börsenpreis (Energy-Charts) + Preisbestandteile 2026 → Endkundenpreis je Viertelstunde. "
-           "Die Geräte starten wie geplant oder zur günstigsten Zeit im erlaubten Fenster.")
+           "Vergleich: Geräte laufen wie geplant oder werden gemeinsam kostenoptimal geplant (MILP).")
 
 with st.sidebar:
     st.header("Einstellungen")
@@ -57,8 +57,7 @@ with st.sidebar:
                                      "(enthält den Grundpreis anteilig – der dynamische Preis hier nicht).")
     st.subheader("Leistungsgrenze")
     grenze_an = st.checkbox("Hausanschluss begrenzen", value=False, key="grenze_an",
-                            help="Haushalt + Geräte dürfen diese Leistung nicht überschreiten. "
-                                 "Dann werden alle Geräte gemeinsam optimiert (MILP).")
+                            help="Haushalt + Geräte dürfen diese Leistung nicht überschreiten.")
     grenze_kw = st.number_input("Grenze (kW)", 2.0, 50.0, 11.0, 0.5, key="grenze") if grenze_an else None
     st.subheader("Geräte")
     eauto_flex = False
@@ -71,9 +70,9 @@ with st.sidebar:
                            help=f"{EAUTO_KM_PRO_TAG} km = Tagesfahrleistung (KBA), {EAUTO_KM_MAX} km = Akku voll "
                                 "(77 kWh netto, 18,1 kWh/100 km)")
             g = eauto(km)
-            eauto_flex = st.checkbox("Ladung aufteilen und drosseln (0–11 kW)", value=False, key="evflex",
-                                     help="Aus: lädt am Stück mit 11 kW. An: das MILP verteilt die Ladung "
-                                          "auf die günstigsten Viertelstunden bis zur Abfahrt.")
+            eauto_flex = st.checkbox("Ladung aufteilen und drosseln (0–11 kW)", value=True, key="evflex",
+                                     help="An: die Ladung wird auf die günstigsten Viertelstunden bis zur Abfahrt "
+                                          "verteilt (wie Stute et al. 2024). Aus: lädt am Stück mit 11 kW.")
         h, m = (int(x) for x in g.standard_start.split(":"))
         c1, c2 = st.columns(2)
         start = c1.time_input("Start geplant", time(h, m), step=900, key=f"s_{name}")
@@ -106,7 +105,7 @@ tag = st.select_slider("Datum", options=tage, value=tage[len(tage) // 2],
                        format_func=lambda d: d.strftime("%a %d.%m.%Y"))
 
 erg = aw.tag_konkret(preis, slp["kw"], geraete, pd.Timestamp(tag), grenze_kw=grenze_kw, eauto_flexibel=eauto_flex)
-if erg.verfahren == "MILP" and erg.status != "Optimal":
+if erg.status == "Grenze unerfüllbar":
     st.error(f"Mit der Leistungsgrenze von {grenze_kw:.1f} kW gibt es keine zulässige Lösung "
              f"(Solver-Status: {erg.status}). Grenze erhöhen oder Zeitfenster verlängern. "
              "Angezeigt wird die Lösung ohne Grenze.")
@@ -230,7 +229,7 @@ if geraete:
     last_ref_t, last_opt_t = erg.lastgang_kw(False), erg.lastgang_kw(True)
     gesamt_ref = erg.grundlast_kw + sum(last_ref_t.values())
     gesamt_opt = erg.grundlast_kw + sum(last_opt_t.values())
-    st.caption(f"Verfahren: **{erg.verfahren}**"
+    st.caption("Optimierung: **MILP** (PuLP, Solver CBC)"
                + (f" · Leistungsgrenze {grenze_kw:.1f} kW" if grenze_kw else "")
                + f" · Höchstlast wie geplant {gesamt_ref.max():.1f} kW → optimiert {gesamt_opt.max():.1f} kW")
     st.dataframe(pd.DataFrame([{
@@ -256,12 +255,13 @@ with st.expander("So wird gerechnet"):
   mit den Geräten als glattem Mittelwert vieler Haushalte. Zum Vergleich mit Restlast + echten Geräteprofilen.
 - **Geräte:** gemessene Mittelprofile, DEDDIAG Haus 12 (Wenninger et al. 2021). **E-Auto:** VW ID.7 Pro,
   18,1 kWh/100 km inkl. Ladeverluste (ADAC), Akku 77 kWh netto, 11-kW-Wallbox; Ladeenergie = km × 0,181 kWh.
-- **Optimal (Enumeration)** = günstigster Start zwischen geplantem Start und „fertig in max. h“, je Gerät einzeln.
-  Programme laufen ohne Unterbrechung.
-- **Optimal (MILP)** – sobald eine Leistungsgrenze gesetzt ist oder das E-Auto die Ladung aufteilen darf: alle Geräte
-  werden gemeinsam optimiert (PuLP, Solver CBC). Waschgeräte bleiben feste Blöcke (Binärvariable je Startzeit),
-  das E-Auto lädt je Viertelstunde 0–11 kW bis zur Abfahrt. Ohne Grenze und mit E-Auto als Block liefert das MILP
-  dieselben Kosten wie die Enumeration (automatischer Test).
+- **Optimal (MILP):** Alle Geräte werden gemeinsam kostenminimal geplant (PuLP, Solver CBC), über Tag und Folgetag
+  in Viertelstunden. Waschtrockner, Waschmaschine, Trockner und Spülmaschine sind feste, nicht unterbrechbare Blöcke
+  (Binärvariable je möglicher Startzeit zwischen geplantem Start und „fertig in max. h“). Das E-Auto lädt je
+  Viertelstunde 0–11 kW zwischen Ankunft (Start geplant) und Abfahrt, bis die gewählte Reichweite geladen ist.
+  Optional begrenzt eine Leistungsgrenze Haushalt + Geräte.
+- **Validierung:** Ohne Grenze und mit E-Auto am Stück liefert das MILP dieselben Kosten wie das vollständige
+  Durchrechnen aller Startzeiten je Gerät (automatischer Test).
 - Die Preise im Fenster gelten als bekannt. Tatsächlich stehen die Preise des Folgetags erst nach der Day-Ahead-Auktion
   gegen 13:00 Uhr fest (blaue Linie). Wer vorher plant, kennt nur die Preise bis Mitternacht (blau hinterlegt). Die Wallbox ist eine steuerbare Verbrauchseinrichtung nach § 14a;
   Waschmaschine, Trockner und Spülmaschine sind es nicht (Modul 3 gilt für sie nur bei gemeinsamem Zähler).

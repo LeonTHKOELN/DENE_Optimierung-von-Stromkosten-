@@ -57,8 +57,10 @@ def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet
                 grenze_kw: float | None = None, eauto_flexibel: bool = False) -> TagesErgebnis:
     """Analyse für einen Kalendertag mit echten Preisen von Tag D und D+1.
 
-    Ohne Leistungsgrenze und mit E-Auto als Block: Enumeration je Gerät (exakt).
-    Mit Leistungsgrenze oder flexibel ladendem E-Auto: gemeinsames MILP (``optimierung.py``).
+    Optimiert wird immer mit dem gemeinsamen MILP (``optimierung.py``). Ist die Leistungsgrenze
+    nicht einhaltbar, wird ohne Grenze gerechnet und ``status = "Grenze unerfüllbar"`` gesetzt.
+    ``verschiebungen`` enthält die Referenz (geplanter Start) und – nur zur Validierung – das
+    Ergebnis der Enumeration je Gerät.
     """
     idx = preis_brutto.index
     i0 = zeit_zu_slot(idx, tag, "00:00")
@@ -73,10 +75,14 @@ def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet
         ende = max(fenster_ende(s, g, i1 - i0, i2 - i0, h, day_ahead_realistisch), s + g.dauer_slots)
         versch.append(bester_start(preis, g, s, ende))
         fenster.append(Fenster(s, ende))
-    erg = TagesErgebnis(idx[i0:i2], preis, last, versch, geraete)
-    if geraete and (grenze_kw is not None or (eauto_flexibel and any(g.name == "E-Auto" for g in geraete))):
-        opt = optimiere(preis, geraete, fenster, last, grenze_kw, eauto_flexibel)
-        erg.verfahren, erg.status = "MILP", opt.status
-        if opt.status == "Optimal":
-            erg.opt_last_kw = opt.last_kw
+    erg = TagesErgebnis(idx[i0:i2], preis, last, versch, geraete, verfahren="MILP")
+    if not geraete:
+        return erg
+    opt = optimiere(preis, geraete, fenster, last, grenze_kw, eauto_flexibel)
+    erg.status = opt.status
+    if opt.status != "Optimal" and grenze_kw is not None:
+        opt = optimiere(preis, geraete, fenster, last, None, eauto_flexibel)   # Rückfall ohne Grenze
+        erg.status = "Grenze unerfüllbar"
+    if opt.status == "Optimal":
+        erg.opt_last_kw = opt.last_kw
     return erg
