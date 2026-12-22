@@ -43,7 +43,7 @@ def lastprofil(jahr: int, kwh: float) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------- Einstellungen
-st.title("Lastverschiebung mit dynamischem Stromtarif")
+st.title("Lastverschiebung mit dynamischem Stromtarif – Bruno")
 st.caption("Börsenpreis (Energy-Charts) + Preisbestandteile 2026 → Endkundenpreis je Viertelstunde. "
            "Vergleich: Geräte laufen wie geplant oder werden gemeinsam kostenoptimal geplant (MILP).")
 
