@@ -17,6 +17,10 @@ from datetime import time
 import numpy as np
 import pandas as pd
 
+# Haushaltsbegleitgesetz 2027: Stromsteuer für alle Verbraucher vom 01.01. bis 31.12.2027
+# auf dem EU-Mindestsatz (Bundesrat 18.12.2026).
+STROMSTEUER_2027 = 0.10             # ct/kWh netto, statt 2,05
+
 
 @dataclass(frozen=True)
 class Tarif:

@@ -1,0 +1,23 @@
+﻿Bereich;Parameter;Wert;Einheit;Art;Quelle;Link
+E-Auto;Akkukapazität netto (VW ID.7 Pro);77;kWh;Beleg;VW Newsroom (AP3-Excel);
+E-Auto;Verbrauch ab Steckdose inkl. Ladeverluste;18,1;kWh/100 km;Beleg;ADAC Ecotest (AP3-Excel);
+E-Auto;Tagesfahrleistung;31;km/d;Beleg;KBA 2025: 11.312 km/a / 365 (AP3-Excel);
+E-Auto;Ladestand bei Abfahrt;80;%;Literaturannahme;Stute et al. 2024, Gl. 12 (dort 80 % der maximalen Reichweite);https://doi.org/10.1016/j.adapen.2024.100174
+E-Auto;Mindest-Ladestand;20;%;Literaturannahme;Stute et al. 2024, Gl. 13 (dort 20 % der maximalen Reichweite);https://doi.org/10.1016/j.adapen.2024.100174
+E-Auto;Maximale Ladeleistung;11;kW;Literaturannahme;Stute et al. 2024, Abschnitt 2.2.4;https://doi.org/10.1016/j.adapen.2024.100174
+E-Auto;Minimale Ladeleistung dreiphasig (3 x 230 V x 6 A);4,14;kW;Beleg;HTW Berlin 2025, S. 12 und 15;https://solar.htw-berlin.de/wp-content/uploads/HTW-Solares-Laden-von-Elektrofahrzeugen.pdf
+E-Auto;Minimale Ladeleistung einphasig (1 x 230 V x 6 A);1,38;kW;Beleg;"HTW Berlin 2025, S. 12; nur mit Phasenumschaltung";https://solar.htw-berlin.de/wp-content/uploads/HTW-Solares-Laden-von-Elektrofahrzeugen.pdf
+E-Auto;Ankunft;18:00;Uhrzeit;Literaturannahme;"Nationale Leitstelle Ladeinfrastruktur 2024, Einfach zu Hause laden, S. 42: Höhepunkt der Ladevorgänge zu Hause um 18 Uhr; Abb. 20: ohne PV 65 % zwischen 18 und 21 Uhr, mit PV 59 % zwischen 15 und 18 Uhr";https://nationale-leitstelle.de/wp-content/uploads/2024/11/Studie_Einfach_zu_Hause_laden.pdf
+E-Auto;Abfahrt;07:00;Uhrzeit;Literaturannahme;Fraunhofer IEE 2024, Ladeprofile von elektrischen Fahrzeugen (NEP 2025), dort zitiert Ostermann 2023: Abfahrt im Mittel 7:00 Uhr, Ansteckdauer 13,5 h;https://www.netzentwicklungsplan.de/sites/default/files/2024-11/Endbericht_Ladeprofile_ekfz_NEP_20241120.pdf
+Spülmaschine;Energie je Spülgang (gemessenes Mittelprofil);0,88;kWh;Beleg;DEDDIAG Haus 12, Wenninger et al. 2021;https://doi.org/10.1038/s41597-021-00963-2
+Spülmaschine;Programmdauer (gemessenes Mittelprofil);1,75;h;Beleg;DEDDIAG Haus 12, Wenninger et al. 2021;https://doi.org/10.1038/s41597-021-00963-2
+Spülmaschine;Nutzung;5;1/Woche;Beleg;DEDDIAG Haus 12: 238 Spülgänge in ca. 320 Tagen;https://doi.org/10.1038/s41597-021-00963-2
+Spülmaschine;Zeitfenster;08:00-07:00 (Folgetag);Uhrzeit;Modellannahme;"Start: häufigste gemessene Startstunde, DEDDIAG Haus 12; Ende: Annahme";https://doi.org/10.1038/s41597-021-00963-2
+Waschtrockner;Energie je Durchgang Waschen + Trocknen;1,94;kWh;Beleg;DEDDIAG Haus 12, gemessenes Mittelprofil;https://doi.org/10.1038/s41597-021-00963-2
+Waschtrockner;Nutzung;182,5;1/a;Modellannahme;"alle 2 Tage; gemessen ca. 230 Wasch- und 130 Trockengänge/a";https://doi.org/10.1038/s41597-021-00963-2
+Waschtrockner;Zeitfenster;08:00-18:00;Uhrzeit;Modellannahme;"Start: Waschmaschine startet am häufigsten 8-10 Uhr, DEDDIAG Haus 12; Ende: Annahme";https://doi.org/10.1038/s41597-021-00963-2
+Netz;Leistungsgrenze Hausanschluss;30;kW;Literaturannahme;"Netze BW: Standard-Stromanschluss für Wohngebäude mit 1-2 Wohneinheiten, Netzanschlusssicherung 3 x 50 A (30 kW); ergänzend § 11 Abs. 3 NAV (Baukostenzuschuss erst über 30 kW) und Preisblatt RheinNetz 2025";https://www.netze-bw.de/netzanschluss/strom
+Netz;§ 14a: Schwelle Netzanschlussleistung je SteuVE;> 4,2;kW;Beleg;BNetzA BK6-22-300, Anlage 1, Ziffer 2.4;https://services.vereinigte-stadtwerke.de/vsg/de/f/c/2/media_token/hlj2ffoft6
+Netz;§ 14a: Mindestleistung bei 1 / 2 / 3 SteuVE mit EMS;4,2 / 7,56 / 10,5;kW;Beleg (berechnet);BNetzA BK6-22-300, Anlage 1, Ziffer 4.5.2: 4,2 + (n-1) x GZF x 4,2;https://services.vereinigte-stadtwerke.de/vsg/de/f/c/2/media_token/hlj2ffoft6
+Netz;§ 14a: Dauer vorbeugender Dimmung;max. 2;h/d;Beleg;BNetzA BK6-22-300, Anlage 1, Ziffer 10.5;https://services.vereinigte-stadtwerke.de/vsg/de/f/c/2/media_token/hlj2ffoft6
+Preis;Stromsteuer 2027 (Szenario);0,10;ct/kWh netto;Beleg;"Haushaltsbegleitgesetz 2027, Bundesrat 18.12.2026; befristet bis 31.12.2027; bisher 2,05";https://www.bundesregierung.de/breg-de/aktuelles/stromsteuer-spritpreisdeckel-2461514

@@ -4,7 +4,9 @@ Zeitdiskret, Δt = 15 min, Horizont = übergebene Preise (in der App: Tag + Folg
 
 Entscheidungsvariablen
     y[g, s] ∈ {0, 1}   Gerät g (fester Lastblock, nicht unterbrechbar) startet in Viertelstunde s
-    p[t]    ∈ [0, P]   Ladeleistung E-Auto in Viertelstunde t (nur bei ``eauto_flexibel``)
+    p[t]    ∈ {0} ∪ [P_min, P]   Ladeleistung E-Auto in Viertelstunde t (nur bei ``eauto_flexibel``)
+    z[t]    ∈ {0, 1}   E-Auto lädt die ganze Viertelstunde t (nur wenn P_min > 0)
+    r[t]    ∈ {0, 1}   Rest-Viertelstunde: Ladung endet mittendrin, Mittelwert darf unter P_min liegen
 
 Zielfunktion
     min Σ_t preis[t] · (Last aller Geräte)[t] · Δt                      [ct]
@@ -12,7 +14,13 @@ Zielfunktion
 Nebenbedingungen
     Σ_s y[g, s] = 1                         jedes Blockgerät startet genau einmal im Fenster
     Σ_t p[t] · Δt = E_Auto                  E-Auto bekommt die nötige Energie im Fenster
+    P_min · z[t] ≤ p[t] ≤ P · (z[t] + r[t])   Mindestladeleistung (6 A je Phase)
+    Σ_t r[t] ≤ 1                            höchstens eine Rest-Viertelstunde
     Grundlast[t] + Σ Geräte[t] ≤ Grenze     optionale Leistungsgrenze (Hausanschluss)
+    Σ SteuVE[t] ≤ Deckel[t]                 optionale Dimmung nach § 14a EnWG (nur SteuVE)
+
+Der § 14a-Deckel begrenzt den NETZBEZUG der SteuVE. Solange PV und Batterie fehlen, ist das
+ihre Leistung. Mit PV/Batterie muss links der zeitgleich selbst gedeckte Anteil abgezogen werden.
 
 Ohne Leistungsgrenze und mit E-Auto als Block liefert das Modell dieselben Kosten wie die
 Enumeration in ``geraete.bester_start`` (Validierungstest).
@@ -25,6 +33,8 @@ import numpy as np
 import pulp
 
 from .geraete import DT_H, Geraet
+
+STEUVE = {"E-Auto"}     # § 14a gilt für Wallbox, Wärmepumpe, Klima, Speicher (> 4,2 kW), nicht für Haushaltsgeräte
 
 
 @dataclass
@@ -43,7 +53,8 @@ class OptErgebnis:
 
 def optimiere(preis_ct: np.ndarray, geraete: list[Geraet], fenster: list[Fenster],
               grundlast_kw: np.ndarray | None = None, grenze_kw: float | None = None,
-              eauto_flexibel: bool = False, zeitlimit_s: float = 20) -> OptErgebnis:
+              eauto_flexibel: bool = False, zeitlimit_s: float = 20,
+              eauto_pmin_kw: float = 0.0, steuve_grenze_kw: np.ndarray | None = None) -> OptErgebnis:
     """Löst das MILP für alle Geräte gemeinsam. Siehe Moduldocstring."""
     n = len(preis_ct)
     preis = np.nan_to_num(np.asarray(preis_ct, dtype=float), nan=1e4)   # fehlende Preise meiden
@@ -53,8 +64,19 @@ def optimiere(preis_ct: np.ndarray, geraete: list[Geraet], fenster: list[Fenster
     for g, f in zip(geraete, fenster):
         ende = min(f.ende, n)
         if g.name == "E-Auto" and eauto_flexibel:
-            pmax = max(g.profil_kw)
+            pmax = g.hoechstleistung_kw
             p = [pulp.LpVariable(f"p_{t}", 0, pmax) if f.start <= t < ende else 0 for t in range(n)]
+            if eauto_pmin_kw > 0:
+                reste = []
+                for t in range(f.start, ende):
+                    z = pulp.LpVariable(f"z_{t}", cat="Binary")
+                    r = pulp.LpVariable(f"r_{t}", cat="Binary")
+                    m += p[t] >= eauto_pmin_kw * z, f"Pmin_{t}"
+                    m += p[t] <= pmax * (z + r), f"Pmax_{t}"
+                    if steuve_grenze_kw is not None and steuve_grenze_kw[t] < eauto_pmin_kw:
+                        m += r == 0, f"Pause_{t}"            # Deckel unter P_min: Laden unmöglich
+                    reste.append(r)
+                m += pulp.lpSum(reste) <= 1, "Eine_Restviertelstunde"
             m += pulp.lpSum(p[t] * DT_H for t in range(f.start, ende)) == g.energie_kwh, "E_Auto_Energie"
             last_ausdruck[g.name] = p
             continue
@@ -82,6 +104,12 @@ def optimiere(preis_ct: np.ndarray, geraete: list[Geraet], fenster: list[Fenster
             if isinstance(summe, (int, float)) and summe == 0:
                 continue
             m += summe + float(basis[t]) <= grenze_kw, f"Grenze_{t}"
+
+    if steuve_grenze_kw is not None:
+        for t in np.flatnonzero(np.isfinite(steuve_grenze_kw)):
+            summe = pulp.lpSum(l[t] for name, l in last_ausdruck.items() if name in STEUVE)
+            if len(summe):
+                m += summe <= float(steuve_grenze_kw[t]), f"Dimmung_{t}"
 
     m.solve(pulp.PULP_CBC_CMD(msg=False, timeLimit=zeitlimit_s))
     status = pulp.LpStatus[m.status]

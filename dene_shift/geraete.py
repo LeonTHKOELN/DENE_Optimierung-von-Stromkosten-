@@ -30,6 +30,11 @@ class Geraet:
     standard_start: str = "18:00"
     flex_stunden: float = 24.0          # spätestens fertig nach Start + flex_stunden
     im_h25: bool = True                 # Energie im H25 enthalten (wird dort herausgerechnet)
+    pmax_kw: float | None = None        # Höchstleistung, falls regelbar (Wallbox); sonst Profilspitze
+
+    @property
+    def hoechstleistung_kw(self) -> float:
+        return self.pmax_kw if self.pmax_kw is not None else max(self.profil_kw)
 
     @property
     def dauer_slots(self) -> int:
@@ -52,6 +57,10 @@ class Geraet:
 # Trocknen 1,46 kWh, Waschen+Trocknen 1,94 kWh, Spülmaschine 0,88 kWh.
 DATEI_PROFILE = Path(__file__).resolve().parents[1] / "daten" / "geraeteprofile_deddiag_haus12.csv"
 NUTZUNGEN_PRO_WOCHE = 182.5 / 365 * 7          # "alle 2 Tage" = 182,5 Nutzungen/a
+SPUELEN_PRO_WOCHE = 5                          # gemessen: 238 Spülgänge in ca. 320 Tagen
+START_TAGSUEBER = "08:00"                      # häufigste gemessene Startstunde der Spülmaschine (DEDDIAG Haus 12)
+FLEX_TAGSUEBER_H = 10.0                        # Waschtrockner: fertig bis 18:00 Uhr
+FLEX_SPUELEN_H = 23.0                          # Spülmaschine: fertig bis 07:00 Uhr am Folgetag
 
 
 def _gemessen(spalte: str) -> tuple[float, ...]:
@@ -65,7 +74,45 @@ EAUTO_VERBRAUCH_KWH_100KM = 18.1   # ADAC Ecotest, Mischbetrieb inkl. Ladeverlus
 EAUTO_AKKU_KWH = 77.0              # Netto-Energiegehalt (VW Newsroom)
 EAUTO_WALLBOX_KW = 11.0            # AC-Laden zu Hause, max. 11 kW
 EAUTO_KM_PRO_TAG = 31              # 11.312 km/a (KBA 2025, Ø Elektro-Pkw) / 365
-EAUTO_KM_MAX = int(EAUTO_AKKU_KWH / EAUTO_VERBRAUCH_KWH_100KM * 100)   # ≈ 425 km = Akku voll
+EAUTO_SOC_ABFAHRT = 0.80           # Ladestand bei Abfahrt (Stute et al. 2024, Gl. 12)
+EAUTO_SOC_MIN = 0.20               # Reserve bei Ankunft (Stute et al. 2024, Gl. 13)
+EAUTO_PMIN_3P_KW = 4.14            # 3 x 230 V x 6 A: kleinste Ladeleistung dreiphasig
+EAUTO_PMIN_1P_KW = 1.38            # 1 x 230 V x 6 A: nur mit Phasenumschaltung
+
+
+def eauto_soc_ankunft(km: float, soc_abfahrt: float = EAUTO_SOC_ABFAHRT, akku_kwh: float = EAUTO_AKKU_KWH) -> float:
+    """Ladestand (0-1) bei Ankunft nach ``km``, wenn mit ``soc_abfahrt`` losgefahren wurde.
+
+    Der ADAC-Verbrauch enthält die Ladeverluste bereits, deshalb gibt es keinen eigenen
+    Wirkungsgrad. Vereinfachung: Der Ladestand bei Ankunft wird dadurch leicht unterschätzt.
+    """
+    return soc_abfahrt - km * EAUTO_VERBRAUCH_KWH_100KM / 100 / akku_kwh
+
+
+def eauto_km_max(soc_abfahrt: float = EAUTO_SOC_ABFAHRT, akku_kwh: float = EAUTO_AKKU_KWH,
+                 soc_min: float = EAUTO_SOC_MIN) -> int:
+    """Längste Strecke, nach der bei Ankunft noch ``soc_min`` im Akku ist."""
+    return int((soc_abfahrt - soc_min) * akku_kwh / (EAUTO_VERBRAUCH_KWH_100KM / 100))
+
+
+def laden_sofort(energie_kwh: float, start: int, pmax_kw: np.ndarray, pmin_kw: float = 0.0) -> np.ndarray:
+    """Referenz: ungesteuertes Laden ab Ankunft mit der jeweils erlaubten Höchstleistung.
+
+    ``pmax_kw`` ist die erlaubte Leistung je Viertelstunde (Wallbox, ggf. gedimmt). Liegt sie unter
+    ``pmin_kw``, pausiert die Ladung. Die letzte Viertelstunde ist ein Mittelwert: Das Auto ist
+    mittendrin fertig (0,44 kW im Mittel = 36 s mit 11 kW).
+    """
+    p = np.zeros(len(pmax_kw))
+    rest = energie_kwh / DT_H                                      # in kW-Viertelstunden
+    for t in range(start, len(p)):
+        if rest <= 1e-9:
+            return p
+        if pmax_kw[t] >= pmin_kw:
+            p[t] = min(pmax_kw[t], rest)
+            rest -= p[t]
+    if rest > 1e-9:
+        raise ValueError("Energie passt nicht in den Zeitraum")
+    return p
 
 
 def eauto(km: float = EAUTO_KM_PRO_TAG, wallbox_kw: float = EAUTO_WALLBOX_KW,
@@ -84,7 +131,7 @@ def eauto(km: float = EAUTO_KM_PRO_TAG, wallbox_kw: float = EAUTO_WALLBOX_KW,
     rest = energie - voll * je_vs
     profil = (wallbox_kw,) * voll + ((rest / DT_H,) if rest > 1e-9 else ())
     return Geraet("E-Auto", profil, zyklen_pro_woche=7.0, standard_start="18:00",
-                  flex_stunden=13.0, im_h25=False)
+                  flex_stunden=13.0, im_h25=False, pmax_kw=wallbox_kw)
 
 
 def _standard_geraete() -> dict[str, Geraet]:
@@ -92,8 +139,10 @@ def _standard_geraete() -> dict[str, Geraet]:
     return {
         "Waschmaschine": Geraet("Waschmaschine", _gemessen("waschen_kw"), w, "09:00"),
         "Wäschetrockner": Geraet("Wäschetrockner", _gemessen("trocknen_kw"), w, "13:00"),
-        "Waschtrockner": Geraet("Waschtrockner", _gemessen("waschen_trocknen_kw"), w, "09:00"),
-        "Spülmaschine": Geraet("Spülmaschine", _gemessen("spuelen_kw"), w, "08:00"),
+        "Waschtrockner": Geraet("Waschtrockner", _gemessen("waschen_trocknen_kw"), w, START_TAGSUEBER,
+                                FLEX_TAGSUEBER_H),
+        "Spülmaschine": Geraet("Spülmaschine", _gemessen("spuelen_kw"), SPUELEN_PRO_WOCHE, START_TAGSUEBER,
+                               FLEX_SPUELEN_H),
         "E-Auto": eauto(),
     }
 

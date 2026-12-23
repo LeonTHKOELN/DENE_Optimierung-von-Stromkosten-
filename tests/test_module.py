@@ -98,7 +98,7 @@ def test_eauto_wie_excel_und_restlast():
     assert e.energie_kwh == pytest.approx(5.61, abs=0.01) and not e.im_h25
     assert e.profil_kw == pytest.approx((11, 11, 0.44), abs=0.01)   # wie AP3-Excel
     rest = 3500 - sum(G[n].energie_kwh * G[n].zyklen_pro_woche * 365 / 7 for n in ("Waschtrockner", "Spülmaschine"))
-    assert rest == pytest.approx(3500 - 1.942 * 182.5 - 0.878 * 182.5, rel=1e-3)
+    assert rest == pytest.approx(3500 - 1.942 * 182.5 - 0.8775 * 5 * 365 / 7, rel=1e-3)
 
 
 
@@ -116,11 +116,45 @@ def test_tagesanalyse_mit_echten_preisen():
 
 
 
-def test_eauto_reichweite_voll():
-    from dene_shift.geraete import EAUTO_KM_MAX, eauto
-    e = eauto(EAUTO_KM_MAX)
-    assert e.energie_kwh == pytest.approx(EAUTO_KM_MAX * 0.181) and e.energie_kwh <= 77
-    assert max(e.profil_kw) == 11 and e.dauer_h == pytest.approx(7.0)
+def test_eauto_ladestand_und_reichweite():
+    from dene_shift.geraete import eauto, eauto_km_max, eauto_soc_ankunft
+    # Handrechnung: 31 km x 0,181 = 5,611 kWh (inkl. Ladeverluste) = 7,3 % von 77 kWh
+    assert eauto_soc_ankunft(31) == pytest.approx(0.80 - 5.611 / 77, abs=1e-4)
+    km = eauto_km_max(0.8)
+    assert eauto_soc_ankunft(km) >= 0.20 > eauto_soc_ankunft(km + 1)
+    assert eauto(km).energie_kwh <= 0.6 * 77 + 1e-6
+
+
+def test_mindestleistung_14a():
+    from dene_shift.netz import ist_steuve, mindestleistung_ems
+    assert [round(mindestleistung_ems(n), 2) for n in (1, 2, 3)] == [4.2, 7.56, 10.5]
+    assert mindestleistung_ems(2, p_wp_kw=15) == pytest.approx(6 + 0.8 * 4.2)
+    assert not ist_steuve(4.2) and ist_steuve(11)
+
+
+@pytest.mark.parametrize("pmin", [1.38, 4.14])
+def test_mindestladeleistung_und_dimmung(pmin):
+    """Höchstens eine Rest-Viertelstunde unter Pmin, Deckel eingehalten, Energie exakt, Optimum nie teurer als Referenz."""
+    from dene_shift.geraete import eauto, laden_sofort
+    from dene_shift.optimierung import Fenster, optimiere
+    rng = np.random.default_rng(1)
+    for km in (5, 10, 31, 120):
+        g, preis = eauto(km), rng.uniform(-5, 40, 52)
+        deckel = np.full(52, np.inf)
+        deckel[:8] = 4.2
+        ref = laden_sofort(g.energie_kwh, 0, np.minimum(11.0, deckel), pmin)
+        opt = optimiere(preis, [g], [Fenster(0, 52)], eauto_flexibel=True, eauto_pmin_kw=pmin, steuve_grenze_kw=deckel)
+        for p in (ref, opt.last_kw["E-Auto"]):
+            assert p.sum() * 0.25 == pytest.approx(g.energie_kwh, abs=1e-4)
+            assert ((p > 1e-6) & (p < pmin - 1e-5)).sum() <= 1 and (p <= np.minimum(11.0, deckel) + 1e-5).all()
+        assert opt.kosten_ct["E-Auto"] <= (preis * ref).sum() * 0.25 + 1e-4
+
+
+def test_dimmung_trifft_nur_steuve():
+    from dene_shift.optimierung import Fenster, optimiere
+    g = Geraet("Spülmaschine", (6.0,), 1)
+    opt = optimiere(np.ones(4), [g], [Fenster(0, 1)], steuve_grenze_kw=np.full(4, 4.2))
+    assert opt.status == "Optimal" and opt.last_kw["Spülmaschine"][0] == 6.0
 
 
 def test_milp_gleich_enumeration_ohne_grenze():
@@ -154,3 +188,21 @@ def test_milp_grenze_unerfuellbar():
     from dene_shift.optimierung import Fenster, optimiere
     opt = optimiere(np.ones(8), [STANDARD_GERAETE["E-Auto"]], [Fenster(0, 8)], grenze_kw=5)
     assert opt.status != "Optimal"
+
+
+def test_mindestleistung_wirkt_bei_knappem_anschluss():
+    """Bleiben neben dem Haushalt nur 3 kW, kann dreiphasig (4,14 kW) nicht geladen werden, einphasig schon."""
+    from dene_shift.geraete import eauto
+    from dene_shift.optimierung import Fenster, optimiere
+    arg = dict(grundlast_kw=np.full(52, 2.0), grenze_kw=5.0, eauto_flexibel=True)
+    preis, g = np.linspace(10, 30, 52), eauto(31)
+    assert optimiere(preis, [g], [Fenster(0, 52)], eauto_pmin_kw=4.14, **arg).status != "Optimal"
+    assert optimiere(preis, [g], [Fenster(0, 52)], eauto_pmin_kw=1.38, **arg).status == "Optimal"
+
+
+def test_stromsteuer_2027():
+    from dene_shift.tarif import STROMSTEUER_2027
+    idx = pd.date_range("2026-01-02", periods=4, freq="15min", tz="Europe/Berlin")
+    b = pd.Series([5.0, 8.0, 10.0, -2.0], index=idx)
+    alt, neu = (endkundenpreis(b, t, True)["brutto"] for t in (Tarif(), Tarif(stromsteuer=STROMSTEUER_2027)))
+    assert (alt - neu).to_numpy() == pytest.approx(1.95 * 1.19)      # überall gleich viel günstiger

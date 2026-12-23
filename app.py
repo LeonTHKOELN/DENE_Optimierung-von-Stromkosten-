@@ -14,10 +14,12 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 from dene_shift import auswertung as aw
-from dene_shift.geraete import EAUTO_KM_MAX, EAUTO_KM_PRO_TAG, STANDARD_GERAETE, eauto
+from dene_shift.geraete import (EAUTO_AKKU_KWH, EAUTO_KM_PRO_TAG, EAUTO_PMIN_1P_KW, EAUTO_PMIN_3P_KW,
+                                EAUTO_SOC_MIN, STANDARD_GERAETE, eauto, eauto_km_max, eauto_soc_ankunft)
+from dene_shift.netz import HAUSANSCHLUSS_KW, dimm_profil, mindestleistung_ems
 from dene_shift.preise import lade_mitgeliefert
 from dene_shift.slp import jahresprofil
-from dene_shift.tarif import Tarif, endkundenpreis
+from dene_shift.tarif import STROMSTEUER_2027, Tarif, endkundenpreis
 
 st.set_page_config(page_title="DENE – Lastverschiebung", layout="wide")
 
@@ -52,38 +54,62 @@ with st.sidebar:
     jahr = st.selectbox("Jahr der Börsenpreise", [2026, 2025])
     modul3 = st.toggle("§ 14a Modul 3 (zeitvariables Netzentgelt)", value=True,
                        help="Aus: fester Arbeitspreis 3,78 ct/kWh. An: NT 1,13 / ST 3,78 / HT 6,64 ct/kWh (RheinNetz 2026).")
+    steuer27 = st.toggle("Stromsteuer 2027 (0,10 statt 2,05 ct/kWh)", value=False, key="steuer27",
+                         help="Gesenkter Satz vom 01.01. bis 31.12.2027 (Haushaltsbegleitgesetz 2027). Alle übrigen "
+                              "Preisbestandteile und der Festpreis-Tarif bleiben auf dem Stand 2026.")
     festpreis = st.number_input("Festpreis-Tarif zum Vergleich (ct/kWh brutto)", 10.0, 80.0, 37.0, 0.5,
                                 help="Standard: BDEW-Strompreisanalyse 2026, Ø Haushaltsstrompreis 37,0 ct/kWh "
                                      "(enthält den Grundpreis anteilig – der dynamische Preis hier nicht).")
     st.subheader("Leistungsgrenze")
-    grenze_an = st.checkbox("Hausanschluss begrenzen", value=False, key="grenze_an",
+    grenze_an = st.checkbox("Hausanschluss begrenzen", value=True, key="grenze_an",
                             help="Haushalt + Geräte dürfen diese Leistung nicht überschreiten.")
-    grenze_kw = st.number_input("Grenze (kW)", 2.0, 50.0, 11.0, 0.5, key="grenze") if grenze_an else None
+    grenze_kw = st.number_input("Grenze (kW)", 2.0, 50.0, HAUSANSCHLUSS_KW, 0.5, key="grenze") if grenze_an else None
+    dimm_an = st.checkbox("§ 14a-Dimmung simulieren", value=False, key="dimm_an",
+                          help="Der Netzbetreiber begrenzt vorübergehend nur die steuerbaren Verbrauchseinrichtungen "
+                               "(hier: Wallbox) auf 4,2 kW. Waschen und Spülen laufen normal weiter (BNetzA BK6-22-300).")
+    if dimm_an:
+        d1, d2 = st.columns(2)
+        dimm_start = d1.time_input("Dimmung ab", time(18, 0), step=900, key="dimm_start")
+        dimm_h = d2.number_input("Dauer (h)", 0.25, 6.0, 2.0, 0.25, key="dimm_h",
+                                 help="Vorbeugend sind höchstens 2 h pro Tag erlaubt.")
     st.subheader("Geräte")
-    eauto_flex = False
+    eauto_flex, pmin_ev = False, 0.0
     geraete = []
     for name, g in STANDARD_GERAETE.items():
         if not st.checkbox(name, value=name in ("Waschtrockner", "Spülmaschine", "E-Auto"), key=f"a_{name}"):
             continue
         if name == "E-Auto":
-            km = st.slider("Reichweite nachladen (km)", 5, EAUTO_KM_MAX, EAUTO_KM_PRO_TAG, 5, key="km",
-                           help=f"{EAUTO_KM_PRO_TAG} km = Tagesfahrleistung (KBA), {EAUTO_KM_MAX} km = Akku voll "
-                                "(77 kWh netto, 18,1 kWh/100 km)")
+            akku = st.number_input("Akku netto (kWh)", 20.0, 120.0, EAUTO_AKKU_KWH, 1.0, key="akku")
+            soc_ab = st.slider("Ladestand bei Abfahrt (%)", 50, 100, 80, 5, key="soc_ab",
+                               help="80 % wie in Stute et al. 2024") / 100
+            km_max = eauto_km_max(soc_ab, akku)
+            st.session_state["km"] = min(st.session_state.get("km", EAUTO_KM_PRO_TAG), km_max)
+            km = st.slider("Gefahrene Strecke (km)", 5, km_max, key="km",
+                           help=f"{EAUTO_KM_PRO_TAG} km = mittlere Tagesfahrleistung (KBA). Maximum: bei Ankunft noch "
+                                f"{EAUTO_SOC_MIN:.0%} im Akku.")
+            st.caption(f"Ladestand bei Ankunft: {eauto_soc_ankunft(km, soc_ab, akku):.0%}")
             g = eauto(km)
-            eauto_flex = st.checkbox("Ladung aufteilen und drosseln (0–11 kW)", value=True, key="evflex",
+            eauto_flex = st.checkbox("Ladung aufteilen und drosseln (bis 11 kW)", value=True, key="evflex",
                                      help="An: die Ladung wird auf die günstigsten Viertelstunden bis zur Abfahrt "
                                           "verteilt (wie Stute et al. 2024). Aus: lädt am Stück mit 11 kW.")
+            if eauto_flex:
+                phasen = st.selectbox("Kleinste Ladeleistung", ["4,1 kW (dreiphasig)", "1,4 kW (mit Phasenumschaltung)"],
+                                      key="pmin", help="Unter 6 A je Phase lädt ein E-Auto nicht (IEC 61851-1).")
+                pmin_ev = EAUTO_PMIN_3P_KW if phasen.startswith("4") else EAUTO_PMIN_1P_KW
         h, m = (int(x) for x in g.standard_start.split(":"))
         c1, c2 = st.columns(2)
-        start = c1.time_input("Start geplant", time(h, m), step=900, key=f"s_{name}")
-        flex = c2.number_input("Abfahrt nach h" if name == "E-Auto" else "fertig in max. h",
-                               0.0, 24.0, g.flex_stunden, 0.5, key=f"f_{name}")
+        start = c1.time_input("Ankunft" if name == "E-Auto" else "Start geplant", time(h, m), step=900, key=f"s_{name}")
+        if name == "E-Auto":
+            ab = c2.time_input("Abfahrt", time(7, 0), step=900, key="abfahrt")
+            flex = ((ab.hour - start.hour) * 60 + ab.minute - start.minute) % 1440 / 60 or 24.0
+        else:
+            flex = c2.number_input("fertig in max. h", 0.0, 24.0, g.flex_stunden, 0.5, key=f"f_{name}")
         geraete.append(replace(g, standard_start=start.strftime("%H:%M"), flex_stunden=flex))
         st.caption(f"{g.energie_kwh:.2f} kWh, {g.dauer_h:.2f} h".replace(".", ","))
 
 # ---------------------------------------------------------------- Daten
 boerse = preise(jahr)
-TARIF = Tarif()
+TARIF = Tarif(stromsteuer=STROMSTEUER_2027) if steuer27 else Tarif()
 preis_df = endkundenpreis(boerse, TARIF, modul3)      # alle Preisbestandteile je Viertelstunde
 preis = preis_df["brutto"]
 # Restlast: H25 auf Haushaltsverbrauch minus Haushaltsgeräte skaliert (E-Auto ist nicht im H25)
@@ -104,7 +130,14 @@ if not tage:
 tag = st.select_slider("Datum", options=tage, value=tage[len(tage) // 2],
                        format_func=lambda d: d.strftime("%a %d.%m.%Y"))
 
-erg = aw.tag_konkret(preis, slp["kw"], geraete, pd.Timestamp(tag), grenze_kw=grenze_kw, eauto_flexibel=eauto_flex)
+deckel = None
+if dimm_an:
+    beginn = pd.Timestamp.combine(tag, dimm_start).tz_localize(preis.index.tz, nonexistent="shift_forward", ambiguous=True)
+    i0 = preis.index.searchsorted(pd.Timestamp(tag, tz=preis.index.tz))
+    i2 = preis.index.searchsorted(pd.Timestamp(tag, tz=preis.index.tz) + pd.DateOffset(days=2))
+    deckel = dimm_profil(preis.index[i0:i2], beginn, dimm_h, mindestleistung_ems(1))
+erg = aw.tag_konkret(preis, slp["kw"], geraete, pd.Timestamp(tag), grenze_kw=grenze_kw, eauto_flexibel=eauto_flex,
+                     eauto_pmin_kw=pmin_ev, steuve_grenze_kw=deckel)
 if erg.status == "Grenze unerfüllbar":
     st.error(f"Mit der Leistungsgrenze von {grenze_kw:.1f} kW gibt es keine zulässige Lösung "
              f"(Solver-Status: {erg.status}). Grenze erhöhen oder Zeitfenster verlängern. "
@@ -154,7 +187,7 @@ with st.expander("Preisbestandteile (ct/kWh, netto)", expanded=False):
     ("Aufschlag besondere Netznutzung (§ 19 StromNEV)", f"{TARIF.p19_aufschlag:.3f}", "netztransparenz.de 2026"),
     ("Offshore-Netzumlage", f"{TARIF.offshore_umlage:.3f}", "netztransparenz.de 2026"),
     ("KWKG-Umlage", f"{TARIF.kwkg_umlage:.3f}", "netztransparenz.de 2026"),
-    ("Stromsteuer", f"{TARIF.stromsteuer:.3f}", "StromStG § 3"),
+    ("Stromsteuer", f"{TARIF.stromsteuer:.3f}", "Haushaltsbegleitgesetz 2027" if steuer27 else "StromStG § 3"),
     ("Konzessionsabgabe (Ø)", f"{TARIF.konzessionsabgabe:.3f}", "BDEW 2026"),
     ("Lieferantenaufschlag", f"{TARIF.lieferant_aufschlag:.2f} (Annahme, offen)", "–"),
     ("Umsatzsteuer", f"{TARIF.mwst:.0%} auf die Summe", "UStG"),
@@ -198,6 +231,10 @@ fig.add_vline(x=x[96], line=dict(color="#999", dash="dot"))
 if grenze_kw is not None and geraete:
     fig.add_hline(y=grenze_kw, line=dict(color="#d1495b", width=1.5, dash="dashdot"), row=2, col=1,
                   annotation_text=f"Leistungsgrenze {grenze_kw:.1f} kW", annotation_position="top left")
+if dimm_an:
+    dimm_x = beginn.tz_localize(None)
+    fig.add_vrect(x0=dimm_x, x1=dimm_x + pd.Timedelta(hours=dimm_h), fillcolor="#d1495b", opacity=0.12, line_width=0,
+                  row=2, col=1, annotation_text="§ 14a: Wallbox max. 4,2 kW", annotation_position="top left")
 # Day-Ahead-Auktion (EPEX, Gebotsschluss 12:00): Preise für den Folgetag stehen gegen 13:00 Uhr fest.
 bekannt = pd.Timestamp(tag) + pd.Timedelta(hours=13)
 fig.add_vrect(x0=x[0], x1=bekannt, fillcolor="#2a78d6", opacity=0.06, line_width=0)
@@ -258,8 +295,9 @@ with st.expander("So wird gerechnet"):
 - **Optimal (MILP):** Alle Geräte werden gemeinsam kostenminimal geplant (PuLP, Solver CBC), über Tag und Folgetag
   in Viertelstunden. Waschtrockner, Waschmaschine, Trockner und Spülmaschine sind feste, nicht unterbrechbare Blöcke
   (Binärvariable je möglicher Startzeit zwischen geplantem Start und „fertig in max. h“). Das E-Auto lädt je
-  Viertelstunde 0–11 kW zwischen Ankunft (Start geplant) und Abfahrt, bis die gewählte Reichweite geladen ist.
-  Optional begrenzt eine Leistungsgrenze Haushalt + Geräte.
+  Viertelstunde gar nicht oder mit mindestens 6 A je Phase bis 11 kW zwischen Ankunft und Abfahrt, bis der
+  gewählte Ladestand erreicht ist. Vergleich „wie geplant“: laden ab Ankunft mit der höchsten erlaubten Leistung.
+  Der Hausanschluss begrenzt Haushalt + Geräte. Die § 14a-Dimmung begrenzt nur die Wallbox.
 - **Validierung:** Ohne Grenze und mit E-Auto am Stück liefert das MILP dieselben Kosten wie das vollständige
   Durchrechnen aller Startzeiten je Gerät (automatischer Test).
 - Die Preise im Fenster gelten als bekannt. Tatsächlich stehen die Preise des Folgetags erst nach der Day-Ahead-Auktion

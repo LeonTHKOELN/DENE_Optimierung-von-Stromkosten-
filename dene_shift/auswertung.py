@@ -13,7 +13,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from .geraete import DT_H, Geraet, Verschiebung, bester_start, lastgang, zeit_zu_slot
+from .geraete import DT_H, Geraet, Verschiebung, bester_start, laden_sofort, lastgang, zeit_zu_slot
 from .optimierung import Fenster, optimiere
 
 SLOTS_TAG = 96
@@ -40,13 +40,17 @@ class TagesErgebnis:
     verfahren: str = "Enumeration"
     status: str = "Optimal"
     opt_last_kw: dict[str, np.ndarray] | None = None   # nur beim MILP gesetzt
+    ref_eauto_kw: np.ndarray | None = None             # ungesteuertes Laden (flexibles E-Auto)
 
     def lastgang_kw(self, optimiert: bool) -> dict[str, np.ndarray]:
         if optimiert and self.opt_last_kw is not None:
             return self.opt_last_kw
         n = len(self.preis_ct)
-        return {g.name: lastgang(n, g, v.start_opt if optimiert else v.start_ref)
+        last = {g.name: lastgang(n, g, v.start_opt if optimiert else v.start_ref)
                 for g, v in zip(self.geraete, self.verschiebungen)}
+        if not optimiert and self.ref_eauto_kw is not None:
+            last["E-Auto"] = self.ref_eauto_kw
+        return last
 
     def kosten_ct(self, optimiert: bool) -> dict[str, float]:
         return {n: float(np.nansum(self.preis_ct * p) * DT_H) for n, p in self.lastgang_kw(optimiert).items()}
@@ -54,13 +58,17 @@ class TagesErgebnis:
 
 def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet],
                 tag: pd.Timestamp, day_ahead_realistisch: bool = False,
-                grenze_kw: float | None = None, eauto_flexibel: bool = False) -> TagesErgebnis:
+                grenze_kw: float | None = None, eauto_flexibel: bool = False,
+                eauto_pmin_kw: float = 0.0, steuve_grenze_kw: np.ndarray | None = None) -> TagesErgebnis:
     """Analyse für einen Kalendertag mit echten Preisen von Tag D und D+1.
 
     Optimiert wird immer mit dem gemeinsamen MILP (``optimierung.py``). Ist die Leistungsgrenze
     nicht einhaltbar, wird ohne Grenze gerechnet und ``status = "Grenze unerfüllbar"`` gesetzt.
     ``verschiebungen`` enthält die Referenz (geplanter Start) und – nur zur Validierung – das
     Ergebnis der Enumeration je Gerät.
+
+    ``steuve_grenze_kw`` (Länge = 2 Tage, siehe ``netz.dimm_profil``) gilt für Referenz und
+    Optimierung, damit beide denselben Netzeingriff erleben.
     """
     idx = preis_brutto.index
     i0 = zeit_zu_slot(idx, tag, "00:00")
@@ -68,20 +76,29 @@ def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet
     i2 = zeit_zu_slot(idx, tag + pd.Timedelta(days=2), "00:00")
     preis = preis_brutto.to_numpy()[i0:i2]
     last = slp_kw.to_numpy()[i0:i2]
-    versch, fenster = [], []
+    versch, fenster, ref_eauto = [], [], None
     for g in geraete:
         s = zeit_zu_slot(idx, tag, g.standard_start) - i0
         h = int(g.standard_start[:2]) + int(g.standard_start[3:5]) / 60
         ende = max(fenster_ende(s, g, i1 - i0, i2 - i0, h, day_ahead_realistisch), s + g.dauer_slots)
+        if g.name == "E-Auto" and eauto_flexibel:
+            pmax = np.full(len(preis), g.hoechstleistung_kw)
+            if steuve_grenze_kw is not None:
+                pmax = np.minimum(pmax, steuve_grenze_kw)
+            ref_eauto = laden_sofort(g.energie_kwh, s, pmax, eauto_pmin_kw)
+            ende = max(ende, int(np.flatnonzero(ref_eauto)[-1]) + 1)    # Referenz ist immer zulässig
         versch.append(bester_start(preis, g, s, ende))
         fenster.append(Fenster(s, ende))
-    erg = TagesErgebnis(idx[i0:i2], preis, last, versch, geraete, verfahren="MILP")
+    erg = TagesErgebnis(idx[i0:i2], preis, last, versch, geraete, verfahren="MILP",
+                         ref_eauto_kw=ref_eauto)
     if not geraete:
         return erg
-    opt = optimiere(preis, geraete, fenster, last, grenze_kw, eauto_flexibel)
+    opt = optimiere(preis, geraete, fenster, last, grenze_kw, eauto_flexibel,
+                    eauto_pmin_kw=eauto_pmin_kw, steuve_grenze_kw=steuve_grenze_kw)
     erg.status = opt.status
     if opt.status != "Optimal" and grenze_kw is not None:
-        opt = optimiere(preis, geraete, fenster, last, None, eauto_flexibel)   # Rückfall ohne Grenze
+        opt = optimiere(preis, geraete, fenster, last, None, eauto_flexibel,
+                        eauto_pmin_kw=eauto_pmin_kw, steuve_grenze_kw=steuve_grenze_kw)   # Rückfall ohne Grenze
         erg.status = "Grenze unerfüllbar"
     if opt.status == "Optimal":
         erg.opt_last_kw = opt.last_kw
