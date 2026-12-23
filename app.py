@@ -157,7 +157,7 @@ if geraete:
                 delta_color="inverse")
     k[2].metric("Dynamisch, optimiert", f"{opt / 100:.2f} €", f"{(opt - fest) / 100:+.2f} € ggü. Festpreis",
                 delta_color="inverse")
-    k[3].metric("Ersparnis durch Verschieben", f"{(ref - opt):.0f} ct",
+    k[3].metric("Ersparnis durch Verschieben", f"{(ref - opt) / 100:.2f} €",
                 f"{(ref - opt) / ref * 100:.0f} %" if ref > 0 else None)
 else:
     st.info("Kein Gerät ausgewählt – angezeigt wird nur die Grundlast (H25 auf 3.500 kWh/a) mit dem Strompreis.")
@@ -274,9 +274,9 @@ if geraete:
         "Läuft geplant": _zeitraum(last_ref_t[g.name]),
         "Läuft optimal": _zeitraum(last_opt_t[g.name]),
         "kWh": round(g.energie_kwh, 2),
-        "Kosten geplant (ct)": round(kosten_ref[g.name], 1),
-        "Kosten optimal (ct)": round(kosten_opt[g.name], 1),
-        "Ersparnis (ct)": round(kosten_ref[g.name] - kosten_opt[g.name], 1),
+        "Kosten geplant (€)": f"{kosten_ref[g.name] / 100:.2f}",
+        "Kosten optimal (€)": f"{kosten_opt[g.name] / 100:.2f}",
+        "Ersparnis (€)": f"{(kosten_ref[g.name] - kosten_opt[g.name]) / 100:.2f}",
     } for g in erg.geraete]), hide_index=True, width="stretch")
 
 with st.expander("So wird gerechnet"):
