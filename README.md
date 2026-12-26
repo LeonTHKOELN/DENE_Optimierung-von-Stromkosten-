@@ -30,9 +30,8 @@ Später genügen `source .venv/bin/activate` und die letzte Zeile. Tests: `pytho
   - Preisbestandteile (eingeklappt), Preis- und Lastdiagramm
   - mit PV-Anlage: Eigenverbrauch, Einspeisung und Abregelung je Viertelstunde
   - Beitrag der einzelnen Geräte mit Laufzeiten und Ersparnis
-  - Haushaltslast SFH28, Standardlastprofil H25 (eingeklappt)
 
-Für Tage ohne Börsenpreis (23. bis 31.12.2026) zeigt die App nur die Haushaltslast.
+Für Tage ohne Börsenpreis (23. bis 31.12.2026) zeigt die App nur einen Hinweis.
 
 ## Daten aktualisieren
 

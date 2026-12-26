@@ -160,43 +160,11 @@ st.caption(f"{WOCHENTAGE[tag.weekday()]} · Tagtyp: {TAGTYPEN[h25.loc[str(tag), 
            + f" (Lastprofil vom {quelltag:%d.%m.%Y}) · "
            + f"H25: {h25.loc[str(tag), 'kw'].sum() / 4:.1f} kWh".replace(".", ","))
 
-
-def haushaltsdiagramm(name: str, last_kw: pd.Series, farbe: str, geplant: dict | None) -> go.Figure:
-    """Lastgang je Viertelstunde für Tag und Folgetag: unverändert und mit den Geräten wie geplant."""
-    anfang = pd.Timestamp(tag, tz=last_kw.index.tz)
-    y = last_kw[(last_kw.index >= anfang) & (last_kw.index < anfang + pd.DateOffset(days=2))]
-    x = y.index.tz_localize(None)
-    f = go.Figure()
-    f.add_scatter(x=x, y=y, name=f"{name} unverändert", line=dict(color=farbe, width=2, shape="hv"))
-    haushalt = [p for n, p in (geplant or {}).items() if n != "E-Auto"]
-    if haushalt:
-        f.add_scatter(x=x, y=y * faktor + sum(haushalt), name="Restlast + gemessene Geräte (geplant)",
-                      line=dict(color="#7b52ab", width=1.2, shape="hv"))
-    f.add_vline(x=pd.Timestamp(tag) + pd.Timedelta(days=1), line=dict(color="#999", dash="dot"))
-    f.update_layout(height=340, hovermode="x unified", legend=dict(orientation="h", y=-0.3),
-                    margin=dict(t=10, l=10, r=10, b=10))
-    f.update_traces(hovertemplate="%{y:.2f} kW")
-    f.update_xaxes(tickformat="%H:%M\n%d.%m.", title_text="Uhrzeit (Ortszeit, Tag und Folgetag)")
-    f.update_yaxes(title_text="Leistung in kW", rangemode="tozero")
-    return f
-
-
-def zeige_haushaltslast(geplant: dict | None = None) -> None:
-    st.subheader("Haushaltslast SFH28 im Jahr 2026")
-    st.caption("Annahme: 2019 gemessener Haushaltsstrom ohne Wärmepumpe und E-Auto, nach Wochentag und Feiertag "
-               "auf 2026 übertragen.")
-    st.plotly_chart(haushaltsdiagramm("SFH28", sfh28["kw"], "#1e7d8c", geplant), width="stretch", key="fig_sfh28")
-    with st.expander("Standardlastprofil H25 (BDEW)", expanded=False):
-        st.caption("Mittelwert vieler Haushalte, skaliert auf den Jahresverbrauch von SFH28 (3.099 kWh).")
-        st.plotly_chart(haushaltsdiagramm("H25", h25["kw"], "#4a5a70", geplant), width="stretch", key="fig_h25")
-
-
 mit_preis = preis.notna().groupby(preis.index.date).all()      # Tage mit vollständigen Börsenpreisen
 letzter_preistag = max(mit_preis.index[mit_preis])
 if not mit_preis[tag]:
     st.info(f"Für diesen Tag enthält das Datenlogbuch keine Börsenpreise (vorhanden bis {letzter_preistag:%d.%m.%Y}). "
-            "Kosten und Optimierung sind deshalb nicht möglich, angezeigt wird nur die Haushaltslast.")
-    zeige_haushaltslast()
+            "Kosten und Optimierung sind deshalb nicht möglich. Bitte einen früheren Tag wählen.")
     st.stop()
 
 deckel = None
@@ -433,8 +401,6 @@ if geraete:
         "Kosten optimal (€)": f"{kosten_opt[g.name] / 100:.2f}",
         "Ersparnis (€)": f"{(kosten_ref[g.name] - kosten_opt[g.name]) / 100:.2f}",
     } for g in erg.geraete]), hide_index=True, width="stretch")
-
-zeige_haushaltslast(last_ref)
 
 with st.expander("So wird gerechnet"):
     st.markdown(f"""
