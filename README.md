@@ -60,7 +60,7 @@ Festpreis, E-Auto und Hausanschluss stehen als Konstanten im Code und müssen be
 | Restlast | Haushaltslast × (1 − Jahresverbrauch der gewählten Geräte / 3.099 kWh); Nutzungen pro Jahr: 204 Waschen, 113 Trocknen, 238 Spülen | Daten-Logbuch, DEDDIAG Haus 12 |
 | Geplanter Start | häufigste gemessene Startstunde: Waschen 8, Trocknen 15, Spülen 8 Uhr; E-Auto: Ankunft 18, Abfahrt 7 Uhr | DEDDIAG Haus 12; Quellen E-Auto in `daten/parameter_eauto_netz.csv` |
 | Geräte | gemessene Mittelprofile (Waschen 0,48 / Trocknen 1,46 / Waschtrockner 1,94 / Spülen 0,88 kWh) | DEDDIAG Haus 12, Wenninger et al. 2021, doi:10.1038/s41597-021-00963-2 |
-| E-Auto | Strecke, Akku, Ladestand bei Abfahrt, Ankunft und Abfahrt wählbar; Energie = km × 18,1 kWh/100 km ab Steckdose; 11-kW-Wallbox, mindestens 6 A je Phase; zusätzlich zum Haushalt | KBA 2025, ADAC Ecotest, VW Newsroom, Stute et al. 2024 |
+| E-Auto | Strecke, Akku, Ladestand bei Abfahrt, Ankunft und Abfahrt wählbar; Energie = km × 18,1 kWh/100 km ab Steckdose; 11-kW-Wallbox, mindestens 6 A je Phase (dreiphasig 4,1 kW, fest); zusätzlich zum Haushalt | KBA 2025, ADAC Ecotest, VW Newsroom, Stute et al. 2024 |
 | Hausanschluss | Haushalt + Geräte ≤ 30 kW (einstellbar) | Netze BW (3 × 50 A, 1–2 Wohneinheiten), § 11 Abs. 3 NAV |
 | § 14a-Dimmung | optional: nur Wallbox ≤ 4,2 kW im gewählten Zeitraum, auch in der Referenz | BNetzA BK6-22-300, Anlage 1, Ziffer 4.5 |
 | Optimierung | gemeinsames MILP für alle Geräte (PuLP 2.x, Solver CBC): Blockgeräte als Binärvariablen je Startzeit, E-Auto aus oder Mindestleistung bis 11 kW je Viertelstunde bis zur Abfahrt (eine Rest-Viertelstunde erlaubt), Hausanschluss- und § 14a-Grenze. Validiert gegen vollständige Enumeration | Stute et al. 2024 (Formulierung E-Auto) |

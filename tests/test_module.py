@@ -369,7 +369,7 @@ def test_pv_dimmung_begrenzt_nur_netzbezug():
 
 
 def test_app_mit_pv():
-    from datetime import date
+    from datetime import date, time
     from pathlib import Path
     from streamlit.testing.v1 import AppTest
     def zahl(m): return float(m.value.split()[0].replace(",", "."))
@@ -381,7 +381,7 @@ def test_app_mit_pv():
     app.date_input(key="tag").set_value(date(2026, 6, 21)).run()
     assert app.metric[0].label == "Festpreis ohne PV"
     abend = zahl(app.metric[3])
-    app.radio(key="ev_fall").set_value("Zu Hause (ab 12 Uhr)").run()
+    app.time_input(key="s_E-Auto").set_value(time(12, 0)).run()    # Auto steht ab mittags zu Hause
     assert not app.exception and len(app.metric) == 9 and zahl(app.metric[3]) <= abend + 0.01
     ertrag, eigen, verguetet, ohne = (zahl(m) for m in app.metric[5:])
     ohne_pv = zahl(app.metric[0])                               # muss dem Festpreis bei ausgeschalteter PV entsprechen

@@ -15,7 +15,7 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 from dene_shift import auswertung as aw
-from dene_shift.geraete import (EAUTO_AKKU_KWH, EAUTO_KM_PRO_TAG, EAUTO_PMIN_1P_KW, EAUTO_PMIN_3P_KW,
+from dene_shift.geraete import (EAUTO_AKKU_KWH, EAUTO_KM_PRO_TAG, EAUTO_PMIN_3P_KW,
                                 EAUTO_SOC_MIN, STANDARD_GERAETE, eauto, eauto_km_max, eauto_soc_ankunft)
 from dene_shift.haushalt import JAHR, VERBRAUCH_KWH, geraete_kwh, lade_sfh28, restfaktor
 from dene_shift.netz import HAUSANSCHLUSS_KW, dimm_profil, mindestleistung_ems
@@ -119,18 +119,11 @@ with st.sidebar:
                                      help="An: die Ladung wird auf die günstigsten Viertelstunden bis zur Abfahrt "
                                           "verteilt (wie Stute et al. 2024). Aus: lädt am Stück mit 11 kW.")
             if eauto_flex:
-                phasen = st.selectbox("Kleinste Ladeleistung", ["4,1 kW (dreiphasig)", "1,4 kW (mit Phasenumschaltung)"],
-                                      key="pmin", help="Unter 6 A je Phase lädt ein E-Auto nicht (IEC 61851-1).")
-                pmin_ev = EAUTO_PMIN_3P_KW if phasen.startswith("4") else EAUTO_PMIN_1P_KW
-        zuhause = False
-        if name == "E-Auto" and pv_an:
-            zuhause = st.radio("Wann steht das Auto zu Hause?", ["Arbeitstag (ab 18 Uhr)", "Zu Hause (ab 12 Uhr)"],
-                               key="ev_fall", help="Mit PV-Anlage laden die meisten zwischen 12 und 18 Uhr (Nationale "
-                                                   "Leitstelle Ladeinfrastruktur 2024). Zeiten darunter änderbar.").startswith("Zu")
-        h, m = (12, 0) if zuhause else (int(x) for x in g.standard_start.split(":"))
+                pmin_ev = EAUTO_PMIN_3P_KW          # unter 6 A je Phase lädt ein E-Auto nicht (IEC 61851-1)
+        h, m = (int(x) for x in g.standard_start.split(":"))
         c1, c2 = st.columns(2)
         start = c1.time_input("Ankunft" if name == "E-Auto" else "Start geplant", time(h, m), step=900,
-                              key=f"s_{name}" + ("_zuhause" if zuhause else ""))
+                              key=f"s_{name}")
         if name == "E-Auto":
             ab = c2.time_input("Abfahrt", time(7, 0), step=900, key="abfahrt")
             flex = ((ab.hour - start.hour) * 60 + ab.minute - start.minute) % 1440 / 60 or 24.0
