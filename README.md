@@ -28,7 +28,8 @@ Später genügen `source .venv/bin/activate` und die letzte Zeile. Tests: `pytho
   - „Haushalt und Netzanschluss“: Haushaltslast (SFH28 oder H25), Hausanschluss, § 14a-Dimmung
 - **Hauptseite:** Jeder Tag im Jahr 2026 ist wählbar. Darunter stehen:
   - Tageskosten des ganzen Haushalts: Festpreis, dynamisch wie geplant, dynamisch optimiert, Ø Preis;
-    mit PV-Anlage zusätzlich der Festpreis ohne PV als Vergleich
+    mit PV-Anlage zusätzlich der Festpreis ohne PV und der Festpreis wie geplant. Verglichen wird geplant mit geplant und
+    optimiert mit optimiert
   - Kosten je Verbraucher und Tarif als Balkendiagramm (eingeklappt)
   - Preisbestandteile (eingeklappt), Preis- und Lastdiagramm
   - mit PV-Anlage: Eigenverbrauch, Einspeisung und Abregelung je Viertelstunde

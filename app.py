@@ -250,25 +250,41 @@ k_fest, k_opt = summe[FEST], summe[DYN]
 
 st.markdown(f"**Tageskosten des ganzen Haushalts** ({kwh_tag:.1f} kWh, davon {energie[HAUSHALT]:.1f} kWh "
             .replace(".", ",") + f"{'Restlast' if geraete else 'Haushaltslast'} {kurzname})")
-kacheln = st.columns((4 if geraete else 3) + pv_an)
+FEST_REF = "Festpreis mit PV, wie geplant"
+DYN_REF = "Dynamisch, wie geplant"
+mit_ref = pv_an and bool(geraete)              # nur mit PV hängen die Kosten beim Festpreis von der Uhrzeit ab
+schnitt = f"{k_opt / kwh_tag:.1f} ct/kWh".replace(".", ",")
+schnitt_fest = f"{k_fest / kwh_tag:.1f} ct/kWh".replace(".", ",")
+hilfe_fest = (f"{kwh_tag:.1f} kWh × {festpreis:.1f} ct/kWh".replace(".", ","))
+hilfe_pv = ", abzüglich PV-Eigenverbrauch und Einspeiseerlös" if pv_an else ""
+
+
+def ggue(name: str, basis: str, text: str) -> str:
+    return f"{euro(summe[name] - summe[basis], True)} ggü. {text}"
+
+
+# (Name, Vergleich, Hilfe). Geplant wird mit geplant verglichen, optimiert mit optimiert.
+kacheln = []
 if pv_an:
-    kacheln[0].metric(OHNE_PV, euro(summe[OHNE_PV]), "Vergleich ohne Anlage", delta_color="off", delta_arrow="off",
-                      help=f"{kwh_tag:.1f} kWh × {festpreis:.1f} ct/kWh".replace(".", ","))
-k = kacheln[1:] if pv_an else kacheln
-ggue = "ggü. Festpreis" + (" mit PV" if pv_an else "")
-k[0].metric(FEST, euro(k_fest), f"{euro(k_fest - summe[OHNE_PV], True)} ggü. ohne PV" if pv_an else None,
-            delta_color="inverse", delta_arrow="off", help=f"{kwh_tag:.1f} kWh × {festpreis:.1f} ct/kWh".replace(".", ",")
-            + (", abzüglich PV-Eigenverbrauch und Einspeiseerlös" if pv_an else ""))
+    kacheln.append((OHNE_PV, "Vergleich ohne Anlage", hilfe_fest))
+if mit_ref:
+    kacheln.append((FEST_REF, ggue(FEST_REF, OHNE_PV, "ohne PV"), hilfe_fest + hilfe_pv))
+kacheln.append((FEST, ggue(FEST, OHNE_PV, "ohne PV") if pv_an else None, hilfe_fest + hilfe_pv))
 if geraete:
-    k_ref = summe["Dynamisch, wie geplant"]
-    k[1].metric("Dynamisch, wie geplant", euro(k_ref), f"{euro(k_ref - k_fest, True)} {ggue}", delta_color="inverse",
-                delta_arrow="off")
-k[-2].metric(DYN, euro(k_opt), f"{euro(k_opt - k_fest, True)} {ggue}",
-             delta_color="inverse", delta_arrow="off")
-k[-1].metric("Ø Preis dynamisch" + (", optimiert" if geraete else ""), f"{k_opt / kwh_tag:.1f} ct/kWh".replace(".", ","),
-             f"{'Festpreis mit PV' if pv_an else 'Festpreis'} {k_fest / kwh_tag:.1f} ct/kWh".replace(".", ","), delta_color="off", delta_arrow="off",
-             help="Tageskosten geteilt durch Tagesverbrauch, inklusive Fixkosten"
-                  + (", PV-Eigenverbrauch und Einspeiseerlös" if pv_an else ""))
+    kacheln.append((DYN_REF, ggue(DYN_REF, FEST_REF if mit_ref else FEST, "Festpreis" + (" geplant" if mit_ref else "")), None))
+kacheln.append((DYN, ggue(DYN, FEST, "Festpreis" + (" optimiert" if mit_ref else " mit PV" if pv_an else "")), None))
+spalten = st.columns(len(kacheln) + (not mit_ref))
+for spalte, (name, delta, hilfe) in zip(spalten, kacheln):
+    spalte.metric(name, euro(summe[name]), delta, help=hilfe, delta_arrow="off",
+                  delta_color="off" if name == OHNE_PV else "inverse")
+hilfe_schnitt = ("Tageskosten geteilt durch Tagesverbrauch, inklusive Fixkosten"
+                 + (", PV-Eigenverbrauch und Einspeiseerlös" if pv_an else ""))
+if mit_ref:         # fünf Kostenkacheln füllen die Zeile, der Durchschnittspreis steht deshalb darunter
+    st.caption(f"Ø Preis optimiert: dynamisch {schnitt}, Festpreis mit PV {schnitt_fest}", help=hilfe_schnitt)
+else:
+    spalten[-1].metric("Ø Preis dynamisch" + (", optimiert" if geraete else ""), schnitt,
+                       f"{'Festpreis mit PV' if pv_an else 'Festpreis'} {schnitt_fest}", delta_color="off",
+                       delta_arrow="off", help=hilfe_schnitt)
 
 # Ein Balken je Tarif, zusammengesetzt aus Haushaltslast, Geräten und Fixkosten
 balken = go.Figure()
@@ -427,7 +443,7 @@ if pv_an:
 
 if geraete:
     st.subheader("Beitrag der einzelnen Geräte")
-    gespart = k_ref - k_opt
+    gespart = summe[DYN_REF] - k_opt
     st.markdown(f"Verschieben spart an diesem Tag **{euro(gespart)}**"
                 + (f" ({gespart / ref * 100:.0f} % der Gerätekosten)." if ref > 0 and not pv_an else "."))
     if pv_an:
