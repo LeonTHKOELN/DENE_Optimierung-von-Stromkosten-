@@ -197,10 +197,13 @@ ref, opt = sum(kosten_ref.values()), sum(kosten_opt.values())
 energie = tagesenergie_kwh(erg, tag)
 kwh_tag = sum(energie.values())
 fix_ct = fixkosten_ct(modul3)
-FEST = "Festpreis, optimiert" if pv_an and geraete else "Festpreis"
+OHNE_PV = "Festpreis ohne PV"
+FEST = ("Festpreis mit PV" + (", optimiert" if geraete else "")) if pv_an else "Festpreis"
 vergleich = {FEST: kosten_festpreis(erg_fest, tag, festpreis, optimiert=True)}
 if pv_an and geraete:
-    vergleich = {"Festpreis, wie geplant": kosten_festpreis(erg, tag, festpreis)} | vergleich
+    vergleich = {"Festpreis mit PV, wie geplant": kosten_festpreis(erg, tag, festpreis)} | vergleich
+if pv_an:       # derselbe Verbrauch ohne Anlage: beim Festpreis ist die Uhrzeit egal, deshalb keine Optimierung
+    vergleich = {OHNE_PV: {name: kwh * festpreis for name, kwh in energie.items()}} | vergleich
 if geraete:
     vergleich["Dynamisch, wie geplant"] = kosten_dynamisch(erg, tag, False, fix_ct)
 DYN = "Dynamisch, optimiert" if geraete else "Dynamisch"
@@ -210,17 +213,23 @@ k_fest, k_opt = summe[FEST], summe[DYN]
 
 st.markdown(f"**Tageskosten des ganzen Haushalts** ({kwh_tag:.1f} kWh, davon {energie[HAUSHALT]:.1f} kWh "
             .replace(".", ",") + f"{'Restlast' if geraete else 'Haushaltslast'} {kurzname})")
-k = st.columns(4 if geraete else 3)
-k[0].metric(FEST, euro(k_fest), help=f"{kwh_tag:.1f} kWh × {festpreis:.1f} ct/kWh".replace(".", ",")
+kacheln = st.columns((4 if geraete else 3) + pv_an)
+if pv_an:
+    kacheln[0].metric(OHNE_PV, euro(summe[OHNE_PV]), "Vergleich ohne Anlage", delta_color="off", delta_arrow="off",
+                      help=f"{kwh_tag:.1f} kWh × {festpreis:.1f} ct/kWh".replace(".", ","))
+k = kacheln[1:] if pv_an else kacheln
+ggue = "ggü. Festpreis" + (" mit PV" if pv_an else "")
+k[0].metric(FEST, euro(k_fest), f"{euro(k_fest - summe[OHNE_PV], True)} ggü. ohne PV" if pv_an else None,
+            delta_color="inverse", delta_arrow="off", help=f"{kwh_tag:.1f} kWh × {festpreis:.1f} ct/kWh".replace(".", ",")
             + (", abzüglich PV-Eigenverbrauch und Einspeiseerlös" if pv_an else ""))
 if geraete:
     k_ref = summe["Dynamisch, wie geplant"]
-    k[1].metric("Dynamisch, wie geplant", euro(k_ref), f"{euro(k_ref - k_fest, True)} ggü. Festpreis", delta_color="inverse",
+    k[1].metric("Dynamisch, wie geplant", euro(k_ref), f"{euro(k_ref - k_fest, True)} {ggue}", delta_color="inverse",
                 delta_arrow="off")
-k[-2].metric(DYN, euro(k_opt), f"{euro(k_opt - k_fest, True)} ggü. Festpreis",
+k[-2].metric(DYN, euro(k_opt), f"{euro(k_opt - k_fest, True)} {ggue}",
              delta_color="inverse", delta_arrow="off")
 k[-1].metric("Ø Preis dynamisch" + (", optimiert" if geraete else ""), f"{k_opt / kwh_tag:.1f} ct/kWh".replace(".", ","),
-             f"Festpreis {k_fest / kwh_tag:.1f} ct/kWh".replace(".", ","), delta_color="off", delta_arrow="off",
+             f"{'Festpreis mit PV' if pv_an else 'Festpreis'} {k_fest / kwh_tag:.1f} ct/kWh".replace(".", ","), delta_color="off", delta_arrow="off",
              help="Tageskosten geteilt durch Tagesverbrauch, inklusive Fixkosten"
                   + (", PV-Eigenverbrauch und Einspeiseerlös" if pv_an else ""))
 

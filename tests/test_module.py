@@ -378,8 +378,12 @@ def test_app_mit_pv():
         app.date_input(key="tag").set_value(tag).run()
         assert not app.exception and not app.error
     app.date_input(key="tag").set_value(date(2026, 6, 21)).run()
-    abend = zahl(app.metric[2])
+    assert app.metric[0].label == "Festpreis ohne PV"
+    abend = zahl(app.metric[3])
     app.radio(key="ev_fall").set_value("Zu Hause (ab 12 Uhr)").run()
-    assert not app.exception and len(app.metric) == 8 and zahl(app.metric[2]) <= abend + 0.01
-    ertrag, eigen, verguetet, ohne = (zahl(m) for m in app.metric[4:])
+    assert not app.exception and len(app.metric) == 9 and zahl(app.metric[3]) <= abend + 0.01
+    ertrag, eigen, verguetet, ohne = (zahl(m) for m in app.metric[5:])
+    ohne_pv = zahl(app.metric[0])                               # muss dem Festpreis bei ausgeschalteter PV entsprechen
+    app.toggle(key="pv_an").set_value(False).run()
+    assert app.metric[0].label == "Festpreis" and zahl(app.metric[0]) == ohne_pv
     assert eigen + verguetet + ohne == pytest.approx(ertrag, abs=0.2)
