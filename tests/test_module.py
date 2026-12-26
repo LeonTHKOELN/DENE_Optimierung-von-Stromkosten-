@@ -31,7 +31,7 @@ def test_tarifstufen_rheinnetz():
 
 
 def test_endkundenpreis_rechnung():
-    t = Tarif()                                                 # Lieferantenaufschlag fest 2 ct/kWh netto
+    t = Tarif()                                                 # Lieferantenaufschlag: Standard 2 ct/kWh netto
     idx = pd.date_range("2025-01-02 18:00", periods=1, freq="15min", tz="Europe/Berlin")
     df = endkundenpreis(pd.Series([10.0], index=idx), t, modul3=True)
     netto = 10 + 2 + 6.64 + 1.559 + 0.941 + 0.446 + 2.05 + 1.666
@@ -274,6 +274,8 @@ def test_app_tageskosten():
     assert (fest, geplant, optimiert) == pytest.approx((5.93, 4.80 + aufschlag, 4.00 + aufschlag), abs=0.01)
     app.toggle(key="modul3").set_value(False).run()            # festes Netzentgelt
     assert kosten(app)[:3] == pytest.approx([5.93, 4.90 + aufschlag, 4.49 + aufschlag], abs=0.01)
+    app.number_input(key="aufschlag").set_value(0.0).run()
+    assert kosten(app)[:3] == pytest.approx([5.93, 4.90, 4.49], abs=0.01)
 
 
 # ------------------------------------------------------------------ PV-Anlage

@@ -31,7 +31,7 @@ class Tarif:
     p19_aufschlag: float = 1.559        # Aufschlag besondere Netznutzung 2026 (Kat. A)
     offshore_umlage: float = 0.941      # Offshore-Netzumlage 2026
     kwkg_umlage: float = 0.446          # KWKG-Umlage 2026
-    lieferant_aufschlag: float = 2.0    # ANNAHME: Marge/Vertrieb des dyn. Tarifs, fest 2 ct/kWh netto
+    lieferant_aufschlag: float = 2.0    # ANNAHME: Marge/Vertrieb des dyn. Tarifs (in der App änderbar)
     netz_standard: float = 3.78         # RheinNetz 2026, Arbeitspreis Standard
     netz_m3_nt: float = 1.13            # RheinNetz 2026, Modul 3 Niedertarif
     netz_m3_st: float = 3.78            # RheinNetz 2026, Modul 3 Standardtarif
