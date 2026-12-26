@@ -310,7 +310,10 @@ fig.add_scatter(x=x, y=erg.grundlast_kw + sum(last_ref.values()), name="wie gepl
 fig.add_vline(x=pd.Timestamp(tag) + pd.Timedelta(days=1), line=dict(color="#999", dash="dot"))
 if pv_an:
     fig.add_scatter(x=x, y=erg.pv_kw, name="PV-Leistung", line=dict(color=PV_FARBE, width=2, shape="hv"), row=2, col=1)
-if grenze_kw is not None and geraete:
+# Leistungsgrenze nur einzeichnen, wenn der Netzbezug sie überschreitet (wie geplant oder optimiert)
+bezug_max = max((erg.grundlast_kw + sum(p.values()) - (erg.pv(opt_an) if pv_an else 0)).max()
+                for opt_an, p in ((False, last_ref), (True, last_opt)))
+if grenze_kw is not None and bezug_max > grenze_kw + 1e-3:
     fig.add_hline(y=grenze_kw, line=dict(color="#d1495b", width=1.5, dash="dashdot"), row=2, col=1,
                   annotation_text=f"Leistungsgrenze {grenze_kw:.1f} kW", annotation_position="top left")
 if dimm_an:

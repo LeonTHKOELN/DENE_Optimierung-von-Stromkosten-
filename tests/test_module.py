@@ -387,3 +387,19 @@ def test_app_mit_pv():
     app.toggle(key="pv_an").set_value(False).run()
     assert app.metric[0].label == "Festpreis" and zahl(app.metric[0]) == ohne_pv
     assert eigen + verguetet + ohne == pytest.approx(ertrag, abs=0.2)
+
+
+def test_app_grenze_nur_bei_ueberschreitung():
+    from pathlib import Path
+    from streamlit.testing.v1 import AppTest
+
+    def linie(app):
+        assert not app.exception
+        return any("Leistungsgrenze" in e.proto.spec for e in app.get("plotly_chart"))
+
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=60).run()
+    assert not linie(app)                                      # 30 kW werden nie erreicht
+    app.number_input(key="grenze").set_value(11.0).run()       # wie geplant: 11 kW Wallbox + Haushalt
+    assert linie(app)
+    app.checkbox(key="grenze_an").set_value(False).run()
+    assert not linie(app)
