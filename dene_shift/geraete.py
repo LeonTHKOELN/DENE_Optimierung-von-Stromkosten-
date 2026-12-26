@@ -137,9 +137,8 @@ def eauto(km: float = EAUTO_KM_PRO_TAG, wallbox_kw: float = EAUTO_WALLBOX_KW,
 def _standard_geraete() -> dict[str, Geraet]:
     n, start = NUTZUNG["nutzungen_pro_jahr"], NUTZUNG["haeufigster_start"]
     return {
+        "Trockner": Geraet("Trockner", _gemessen("trocknen_kw"), n["Wäschetrockner"], start["Wäschetrockner"]),
         "Waschmaschine": Geraet("Waschmaschine", _gemessen("waschen_kw"), n["Waschmaschine"], start["Waschmaschine"]),
-        "Wäschetrockner": Geraet("Wäschetrockner", _gemessen("trocknen_kw"), n["Wäschetrockner"],
-                                 start["Wäschetrockner"]),
         # Nicht jede Wäsche wird getrocknet: So viele vollständige Durchgänge (Waschen + Trocknen) gibt es pro Jahr.
         "Waschtrockner": Geraet("Waschtrockner", _gemessen("waschen_trocknen_kw"), n["Wäschetrockner"],
                                 start["Waschmaschine"], FLEX_WASCHTROCKNER_H),

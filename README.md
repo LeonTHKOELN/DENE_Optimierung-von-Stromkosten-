@@ -87,7 +87,7 @@ In jeder Viertelstunde gilt die Energiebilanz **Haushalt + Geräte − PV = Netz
 - Haushaltsgeräte laufen am Stück und werden nur nach hinten verschoben, nie vor den geplanten Start. Das E-Auto kann in
   Etappen laden.
 - Ein ausgewähltes Gerät läuft am gewählten Tag genau einmal. Tageswerte lassen sich nicht einfach auf das Jahr hochrechnen.
-- Waschmaschine und Wäschetrockner werden unabhängig voneinander geplant. Für die feste Reihenfolge den Waschtrockner wählen.
+- Waschmaschine und Trockner werden unabhängig voneinander geplant. Für die feste Reihenfolge den Waschtrockner wählen.
 - Der Lieferantenaufschlag ist eine Annahme: 2 ct/kWh netto (2,38 brutto), in der Seitenleiste änderbar. Grundpreis des Lieferanten und
   Messstellenbetrieb fehlen. Der dynamische Tarif wirkt dadurch etwas zu günstig.
 - Der Festpreis enthält das bundesweite Netzentgelt (9,24 ct/kWh), der dynamische Tarif das günstigere von RheinNetz. Ein Teil

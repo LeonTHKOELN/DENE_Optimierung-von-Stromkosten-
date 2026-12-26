@@ -5,6 +5,7 @@ Die Fachlogik liegt in ``dene_shift`` – diese Datei zeigt nur an.
 """
 from __future__ import annotations
 
+import base64
 from dataclasses import replace
 from datetime import date, time
 
@@ -16,7 +17,7 @@ from plotly.subplots import make_subplots
 
 from dene_shift import auswertung as aw
 from dene_shift.geraete import (EAUTO_AKKU_KWH, EAUTO_KM_PRO_TAG, EAUTO_PMIN_3P_KW,
-                                EAUTO_SOC_MIN, STANDARD_GERAETE, eauto, eauto_km_max, eauto_soc_ankunft)
+                                EAUTO_SOC_MIN, STANDARD_GERAETE, Geraet, eauto, eauto_km_max, eauto_soc_ankunft)
 from dene_shift.haushalt import JAHR, VERBRAUCH_KWH, geraete_kwh, lade_sfh28, restfaktor
 from dene_shift.netz import HAUSANSCHLUSS_KW, dimm_profil, mindestleistung_ems
 from dene_shift.preise import lade_mitgeliefert
@@ -28,7 +29,7 @@ from dene_shift.tarif import STROMSTEUER_2027, Tarif, endkundenpreis
 
 st.set_page_config(page_title="DENE – Dynamischer Stromtarif", layout="wide")
 
-FARBEN = {"Waschmaschine": "#2a78d6", "Wäschetrockner": "#e07b39", "Waschtrockner": "#7b52ab",
+FARBEN = {"Waschmaschine": "#2a78d6", "Trockner": "#e07b39", "Waschtrockner": "#7b52ab",
           "Spülmaschine": "#1e9e6a", "E-Auto": "#d4a017"}
 TAGTYPEN = {"WT": "Werktag", "SA": "Samstag", "FT": "Sonn-/Feiertag"}
 WOCHENTAGE = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
@@ -66,6 +67,44 @@ def euro(ct: float, vorzeichen: bool = False) -> str:
     return f"{ct / 100:{'+' if vorzeichen else ''}.2f} €".replace(".", ",")
 
 
+GERAET_INFO = {"Trockner": "Nur Trocknen, gemessenes Mittelprofil (DEDDIAG Haus 12).",
+               "Waschmaschine": "Nur Waschen, gemessenes Mittelprofil (DEDDIAG Haus 12).",
+               "Waschtrockner": "Kombigerät: erst Waschen, dann direkt Trocknen (DEDDIAG Haus 12). Nicht zusammen mit "
+                                "Trockner oder Waschmaschine wählen, sonst zählt die Wäsche doppelt.",
+               "Spülmaschine": "Gemessenes Mittelprofil (DEDDIAG Haus 12).",
+               "E-Auto": "Laden am Stück mit 11 kW für die gewählte Strecke (berechnet, nicht gemessen)."}
+
+
+def profil_hilfe(g: Geraet) -> str:
+    """Hilfetext zum Gerät mit dem Lastprofil als kleinem Balkendiagramm (SVG im Markdown)."""
+    def komma(x: float) -> str:
+        return f"{x:g}".replace(".", ",")
+
+    links, oben, breite, hoehe, n = 34, 22, 216, 100, g.dauer_slots
+    ymax = next(y for y in (0.5, 1, 1.5, 2, 2.5, 3, 4, 6, 8, 12, 16, 24) if y >= max(g.profil_kw))
+    b = breite / n
+    teile = []
+    for anteil in (0, 0.5, 1):
+        y = oben + hoehe * (1 - anteil)
+        teile.append(f'<line x1="{links}" x2="{links + breite}" y1="{y}" y2="{y}" stroke="#ddd"/>'
+                     f'<text x="{links - 5}" y="{y + 4}" text-anchor="end">{komma(ymax * anteil)}</text>')
+    for i, kw in enumerate(g.profil_kw):
+        h = hoehe * kw / ymax
+        teile.append(f'<rect x="{links + i * b:.1f}" y="{oben + hoehe - h:.1f}" width="{max(b - 1, 0.5):.1f}" '
+                     f'height="{h:.1f}" fill="{FARBEN[g.name]}"/>')
+    schritt = next(s for s in (0.5, 1, 2, 4) if g.dauer_h / s <= 6)
+    for k in range(int(g.dauer_h / schritt) + 1):
+        teile.append(f'<text x="{links + k * schritt * 4 * b:.1f}" y="{oben + hoehe + 15}" text-anchor="middle">'
+                     f'{komma(k * schritt)}</text>')
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="264" height="160" viewBox="0 0 264 160" '
+           f'font-family="sans-serif" font-size="11" fill="#333"><rect width="264" height="160" fill="#fff"/>'
+           f'<text x="4" y="13">Leistung in kW</text>{"".join(teile)}'
+           f'<text x="{links + breite / 2}" y="{oben + hoehe + 31}" text-anchor="middle">Stunden ab Start</text></svg>')
+    bild = base64.b64encode(svg.encode()).decode()
+    werte = f"{g.energie_kwh:.2f} kWh in {g.dauer_h:g} h, höchstens {max(g.profil_kw):.2f} kW".replace(".", ",")
+    return f"**Lastprofil {g.name}:** {werte}\n\n![Lastprofil {g.name}](data:image/svg+xml;base64,{bild})\n\n{GERAET_INFO[g.name]}"
+
+
 with st.sidebar:
     st.header("Einstellungen")
     basis = st.radio("Haushaltslast für die Rechnung", [SFH28, H25], key="basis",
@@ -98,11 +137,12 @@ with st.sidebar:
         dimm_start = d1.time_input("Dimmung ab", time(18, 0), step=900, key="dimm_start")
         dimm_h = d2.number_input("Dauer (h)", 0.25, 6.0, 2.0, 0.25, key="dimm_h",
                                  help="Vorbeugend sind höchstens 2 h pro Tag erlaubt.")
-    st.subheader("Geräte")
+    st.subheader("Steuerbare Geräte")
     eauto_flex, pmin_ev = False, 0.0
     geraete = []
     for name, g in STANDARD_GERAETE.items():
-        if not st.checkbox(name, value=name in ("Waschtrockner", "Spülmaschine", "E-Auto"), key=f"a_{name}"):
+        if not st.checkbox(name, value=name in ("Waschtrockner", "Spülmaschine", "E-Auto"), key=f"a_{name}",
+                           help=profil_hilfe(eauto(st.session_state.get("km", EAUTO_KM_PRO_TAG)) if name == "E-Auto" else g)):
             continue
         if name == "E-Auto":
             akku = st.number_input("Akku netto (kWh)", 20.0, 120.0, EAUTO_AKKU_KWH, 1.0, key="akku")

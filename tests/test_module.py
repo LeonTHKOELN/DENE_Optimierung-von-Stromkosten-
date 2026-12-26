@@ -86,7 +86,7 @@ def test_fehlender_boersenpreis_bleibt_fehlend():
 def test_gemessene_profile_wie_excel():
     from dene_shift.geraete import STANDARD_GERAETE as G
     assert G["Waschmaschine"].energie_kwh == pytest.approx(0.48, abs=0.01)
-    assert G["Wäschetrockner"].energie_kwh == pytest.approx(1.46, abs=0.01)
+    assert G["Trockner"].energie_kwh == pytest.approx(1.46, abs=0.01)
     assert G["Waschtrockner"].energie_kwh == pytest.approx(1.94, abs=0.01)
     assert G["Spülmaschine"].energie_kwh == pytest.approx(0.88, abs=0.01)
     assert G["Waschtrockner"].dauer_slots == 12
@@ -407,3 +407,13 @@ def test_app_grenze_nur_bei_ueberschreitung():
     assert linie(app)
     app.checkbox(key="grenze_an").set_value(False).run()
     assert not linie(app)
+
+
+def test_app_lastprofil_in_der_hilfe():
+    from pathlib import Path
+    from streamlit.testing.v1 import AppTest
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=60).run()
+    for name in ("Trockner", "Waschmaschine", "Waschtrockner", "Spülmaschine", "E-Auto"):
+        assert "data:image/svg+xml;base64," in app.checkbox(key=f"a_{name}").help
+    app.slider(key="km").set_value(100).run()                  # E-Auto-Profil folgt der Strecke
+    assert "18,10 kWh" in app.checkbox(key="a_E-Auto").help and not app.exception

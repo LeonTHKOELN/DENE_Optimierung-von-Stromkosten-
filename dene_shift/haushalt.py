@@ -38,7 +38,7 @@ def geraete_kwh(namen: Iterable[str]) -> float:
     """
     namen = set(namen)
     anteile = {"Waschmaschine": {"Waschmaschine", "Waschtrockner"},
-               "Wäschetrockner": {"Wäschetrockner", "Waschtrockner"},
+               "Trockner": {"Trockner", "Waschtrockner"},
                "Spülmaschine": {"Spülmaschine"}}
     return sum(STANDARD_GERAETE[g].energie_kwh * STANDARD_GERAETE[g].nutzungen_pro_jahr
                for g, ausloeser in anteile.items() if namen & ausloeser)
