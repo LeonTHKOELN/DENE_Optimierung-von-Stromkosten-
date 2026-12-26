@@ -25,7 +25,8 @@ from dene_shift.pv import ANLAGE_KWP, VERGUETUNG_CT, WECHSELRICHTER_KW, WIRKUNGS
 from dene_shift.slp import jahresprofil
 from dene_shift.speicher import C_RATE, KAPAZITAET_KWH, WIRKUNGSGRAD_GESAMT, Speicher
 from dene_shift.tageskosten import (FIXKOSTEN, HAUSHALT, PV_EIGEN, PV_ERLOES, SPEICHER, fixkosten_ct, geraete_mit_pv,
-                                    kosten_dynamisch, kosten_festpreis, speicher_aus_pv_kw, tagesenergie_kwh)
+                                    kosten_dynamisch, kosten_festpreis, restwert_ct,
+                                    speicher_aus_pv_kw, tagesenergie_kwh)
 from dene_shift.tarif import STROMSTEUER_2027, Tarif, endkundenpreis
 
 st.set_page_config(page_title="DENE – Stromkostenoptimierung", layout="wide")
@@ -260,7 +261,7 @@ else:           # ohne PV ist beim Festpreis die Uhrzeit egal und ein Speicher b
     FEST = "Festpreis"
     vergleich = {FEST: {name: kwh * festpreis for name, kwh in energie.items()}}
 if pv_an and aktiv:
-    vergleich = {FEST_REF: kosten_festpreis(erg, tag, festpreis)} | vergleich
+    vergleich = {FEST_REF: kosten_festpreis(erg_fest, tag, festpreis)} | vergleich
 if pv_an:       # derselbe Verbrauch ohne Anlage: beim Festpreis ist die Uhrzeit egal, deshalb keine Optimierung
     vergleich = {OHNE_PV: {name: kwh * festpreis for name, kwh in energie.items()}} | vergleich
 if aktiv:
@@ -474,17 +475,22 @@ if pv_an:
 
 if speicher:
     st.subheader("Batteriespeicher")
-    st.caption("Dargestellt für den dynamischen Tarif, optimiert. Der Ladestand ist um 24 Uhr gleich hoch wie um 0 Uhr, der Speicher "
-               "speist nichts ins Netz ein. Am Folgetag ruht er.")
+    st.caption("Dargestellt für den dynamischen Tarif, optimiert. Der Speicher plant über beide Tage und speist nichts ins Netz ein. "
+               "Die Kacheln gelten für den gewählten Tag.")
     plan, plan_ref = erg.speicher_opt, erg.speicher_ref
     aus_pv = speicher_aus_pv_kw(erg, True)
+    heute = np.asarray(erg.index.date == tag)
+    um_24 = int(heute.sum())
     q = st.columns(4)
-    q[0].metric("Geladen aus PV", f"{aus_pv.sum() / 4:.1f} kWh".replace(".", ","))
-    q[1].metric("Geladen aus dem Netz", f"{(plan.laden_kw - aus_pv).sum() / 4:.1f} kWh".replace(".", ","))
-    q[2].metric("Ans Haus abgegeben", f"{plan.entladen_kw.sum() / 4:.1f} kWh".replace(".", ","),
-                f"wie geplant {plan_ref.entladen_kw.sum() / 4:.1f} kWh".replace(".", ","), delta_color="off", delta_arrow="off",
-                help="„Wie geplant“: lädt nur PV-Überschuss und entlädt bei Bedarf, ohne auf den Preis zu achten.")
-    q[3].metric("Verluste", f"{(plan.laden_kw - plan.entladen_kw).sum() / 4:.1f} kWh".replace(".", ","))
+    q[0].metric("Geladen aus PV", f"{aus_pv[heute].sum() / 4:.1f} kWh".replace(".", ","))
+    q[1].metric("Geladen aus dem Netz", f"{(plan.laden_kw - aus_pv)[heute].sum() / 4:.1f} kWh".replace(".", ","))
+    q[2].metric("Ans Haus abgegeben", f"{plan.entladen_kw[heute].sum() / 4:.1f} kWh".replace(".", ","),
+                f"wie geplant {plan_ref.entladen_kw[heute].sum() / 4:.1f} kWh".replace(".", ","), delta_color="off",
+                delta_arrow="off", help="„Wie geplant“: lädt nur PV-Überschuss und entlädt bei Bedarf, ohne auf den Preis zu achten.")
+    q[3].metric("Ladestand um 24 Uhr", f"{plan.ladestand_kwh[um_24]:.1f} kWh".replace(".", ","),
+                f"um 0 Uhr {plan.ladestand_kwh[0]:.1f} kWh".replace(".", ","), delta_color="off", delta_arrow="off",
+                help="Der Unterschied zählt in den Tageskosten mit dem Wert, den der Strom am Folgetag hat: "
+                     + euro(restwert_ct(erg, tag, True), True) + ".")
     f = make_subplots(specs=[[{"secondary_y": True}]])
     f.add_scatter(x=x, y=aus_pv, name="Lädt aus PV", stackgroup="s", fillcolor=PV_FARBE, line=dict(width=0, shape="hv"))
     f.add_scatter(x=x, y=plan.laden_kw - aus_pv, name="Lädt aus dem Netz", stackgroup="s", fillcolor="#64748b",
@@ -551,7 +557,9 @@ with st.expander("So wird gerechnet"):
   bekannt, die Ersparnis ist also eine Obergrenze. Anschaffungskosten sind nicht enthalten.
 - **Batteriespeicher** (wenn eingeschaltet): {KAPAZITAET_KWH:g} kWh nutzbar, 0,5 kW je kWh, Wirkungsgrad {WIRKUNGSGRAD_GESAMT:.0%} für Laden und
   Entladen zusammen. „Wie geplant“ lädt nur PV-Überschuss und entlädt bei Bedarf. Optimiert lädt er auch billigen Netzstrom, außer
-  während einer § 14a-Dimmung. Er speist nichts ein. Ladestand um 24 Uhr = Ladestand um 0 Uhr, die Höhe wählt die Optimierung.
+  während einer § 14a-Dimmung. Er speist nichts ein. Er plant über Tag und Folgetag und ist am Ende so voll wie am Anfang.
+  Liegt um 24 Uhr mehr Strom im Speicher als um 0 Uhr, wird das gutgeschrieben, sonst abgezogen. Wert je kWh: so viel, wie eine
+  zusätzliche kWh am Folgetag spart (Schattenpreis der Optimierung).
   Ohne PV bringt er beim Festpreis nichts und bleibt dort aus. Anschaffung, Alterung und Standby-Verbrauch sind nicht enthalten.
 - **Daten:** Stand des Excel-Datenlogbuchs. Aktualisieren mit `python daten_aus_logbuch.py <Logbuch.xlsx>`.
 - **Haushalt SFH28 (Annahme):** gemessene Viertelstundenwerte 2019 (WPuQ), übertragen auf 2026. Jeder Tag bekommt

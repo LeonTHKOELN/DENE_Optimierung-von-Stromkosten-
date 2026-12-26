@@ -97,8 +97,12 @@ Energiebilanz je Viertelstunde: **Haushalt + Geräte + Laden − PV − Entladen
 - **Optimiert:** Das MILP plant Laden und Entladen zusammen mit den Geräten. Laden aus dem Netz ist erlaubt (anders als bei Stute et al.
   2024), außer während einer § 14a-Dimmung.
 - **Keine Einspeisung** aus dem Speicher, nie gleichzeitig laden und entladen.
-- Ladestand um 24 Uhr = Ladestand um 0 Uhr. Die Höhe wählt die Optimierung. Am Folgetag ruht der Speicher, ein E-Auto kann er also nur
-  bis Mitternacht versorgen.
+- **Zwei Tage Vorausschau:** Er plant über den gewählten Tag und den Folgetag und ist am Ende so voll wie am Anfang. In einer
+  Jahressimulation sparte er so 416 € statt 299 € bei einem Tag, ein dritter Tag brachte nur 3 € mehr (Haushalt und PV, perfekte Prognose).
+- **Tageskosten:** Gezählt wird nur der gewählte Tag. Strom, der um 24 Uhr mehr im Speicher ist als um 0 Uhr, wird gutgeschrieben,
+  sonst abgezogen. Wert je kWh = Schattenpreis der Optimierung, also so viel, wie eine zusätzliche kWh am Folgetag spart.
+- **Geräte nach Mitternacht** zahlen mit Speicher ebenfalls den Schattenpreis, weil ihr Strom aus dem Speicher kommen kann.
+- Fehlen Preise für den Folgetag (22.12.), plant er nur den gewählten Tag.
 - Ohne PV bleibt er beim Festpreis aus, weil er dort nur Verluste hätte.
 - Nicht enthalten: Anschaffung, Alterung, Selbstentladung, Standby-Verbrauch.
 - Mit PV oder Speicher endet die Suche nach 5 s mit der besten gefundenen Lösung. Das betrifft nur wenige Tage.

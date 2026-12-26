@@ -346,7 +346,7 @@ def test_pv_tageskosten_stimmen_mit_netzbilanz(tag, ankunft):
     from dene_shift.haushalt import lade_sfh28
     from dene_shift.preise import lade_mitgeliefert
     from dene_shift.pv import einspeiseverguetung, pv_leistung
-    from dene_shift.tageskosten import kosten_dynamisch
+    from dene_shift.tageskosten import kosten_dynamisch, restwert_ct
     boerse = lade_mitgeliefert(2026)[0]
     preis = endkundenpreis(boerse, Tarif(), True)["brutto"]
     geraete = [STANDARD_GERAETE["Waschtrockner"], STANDARD_GERAETE["Spülmaschine"],
@@ -446,7 +446,7 @@ def _sp_fall(preis, last, pv=None, sp=None):
     n = len(preis)
     pv = np.zeros(n) if pv is None else np.array(pv, float)
     return optimiere(np.array(preis, float), [], [], np.array(last, float), None, pv_kw=pv,
-                     verguetung_ct=np.full(n, 7.7), speicher=sp, n_tag=n).speicher
+                     verguetung_ct=np.full(n, 7.7), speicher=sp, n_plan=n).speicher
 
 
 def test_speicher_netzladen_handrechnung():
@@ -481,7 +481,7 @@ def test_speicher_bilanz_am_ganzen_tag(tag, mit_pv):
     from dene_shift.preise import lade_mitgeliefert
     from dene_shift.pv import einspeiseverguetung, pv_leistung
     from dene_shift.speicher import Speicher
-    from dene_shift.tageskosten import kosten_dynamisch
+    from dene_shift.tageskosten import kosten_dynamisch, restwert_ct
     boerse = lade_mitgeliefert(2026)[0]
     pv = dict(pv_kw=pv_leistung(), verguetung_ct=einspeiseverguetung(boerse)) if mit_pv else {}
     t, sp = pd.Timestamp(tag), Speicher()
@@ -499,7 +499,7 @@ def test_speicher_bilanz_am_ganzen_tag(tag, mit_pv):
         assert np.minimum(plan.laden_kw, plan.entladen_kw).max() < 1e-4         # nie beides zugleich
         assert np.minimum(einspeisung, plan.entladen_kw).max() < 1e-4           # kein Speicherstrom ins Netz
         direkt = (erg.preis_ct * bezug - (erg.verguetung_ct * einspeisung if mit_pv else 0))[heute].sum() / 4
-        assert sum(kosten_dynamisch(erg, t, opt, 0).values()) == pytest.approx(direkt, abs=0.01)
+        assert sum(kosten_dynamisch(erg, t, opt, 0).values()) + restwert_ct(erg, t, opt) == pytest.approx(direkt, abs=0.01)
     kosten = [sum(kosten_dynamisch(e, t, o, 0).values()) for e, o in ((erg, True), (erg, False), (rechne(None), True))]
     assert kosten[0] <= min(kosten[1:]) + 0.02
     null = rechne(Speicher(0, 0))                                               # 0 kWh = kein Speicher
@@ -530,3 +530,26 @@ def test_app_zeitdiagramme_sind_deckungsgleich():
     zeit = [(la["xaxis"]["range"], la["xaxis"]["domain"], la["margin"]["l"], la["margin"]["r"]) for la in layouts
             if "Ortszeit" in str(la)]
     assert not app.exception and len(zeit) == 3 and all(z == zeit[0] for z in zeit)
+
+
+def test_speicherwert_handrechnung():
+    """Folgetag 40 ct, Tag 1 10 ct: Eine kWh mehr um Mitternacht ersetzt bei 80 % Wirkungsgrad 0,894 kWh Netzstrom."""
+    from dene_shift.optimierung import optimiere
+    from dene_shift.speicher import Speicher
+    opt = optimiere(np.array([10, 10, 40, 40.0]), [], [], np.array([0, 0, 4, 4.0]), None, speicher=Speicher(1, 5, 0.8), n_plan=4,
+                    mitternacht=2)
+    assert opt.speicher.ladestand_kwh[2] == pytest.approx(1)                # voll in den teuren Tag
+    assert opt.speicherwert_ct[1] == pytest.approx(40 * 0.8 ** 0.5)
+
+
+def test_speicher_hebt_solarstrom_fuer_den_folgetag_auf():
+    app = _app()
+    from datetime import date
+    for schalter in ("pv_an", "speicher_an"):
+        app.toggle(key=schalter).set_value(True)
+    app.date_input(key="tag").set_value(date(2026, 10, 8)).run()               # sonnig, der 09.10. ist trüb
+    assert not app.exception
+    kacheln = {m.label: float(m.value.split()[0].replace(",", ".")) for m in app.metric}
+    assert kacheln["Geladen aus PV"] > 4 and kacheln["Ladestand um 24 Uhr"] > 3
+    app.date_input(key="tag").set_value(date(2026, 12, 22)).run()              # ohne Preise für den Folgetag
+    assert not app.exception

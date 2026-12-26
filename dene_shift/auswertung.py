@@ -48,6 +48,8 @@ class TagesErgebnis:
     verguetung_ct: np.ndarray | None = None
     speicher_ref: Fahrplan | None = None               # Betrieb ohne Preissteuerung, nur mit Batteriespeicher gesetzt
     speicher_opt: Fahrplan | None = None
+    speicherwert_ct: tuple[float, float] = (0.0, 0.0)  # Wert je kWh Ladestand um 0 Uhr und um 24 Uhr
+    lastwert_ct: np.ndarray | None = None              # Kosten einer zusätzlichen kWh Last, mit Speicher
 
     def speicher(self, optimiert: bool) -> Fahrplan | None:
         return self.speicher_opt if optimiert else self.speicher_ref
@@ -125,22 +127,25 @@ def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet
         fenster.append(Fenster(s, ende))
     erg = TagesErgebnis(idx[i0:i2], preis, last, versch, geraete, verfahren="MILP",
                          ref_eauto_kw=ref_eauto, pv_kw=pv, pv_opt_kw=pv_opt, verguetung_ct=verg)
+    # Der Speicher plant über beide Tage. Ohne Preise für den Folgetag bleibt es beim gewählten Tag.
+    n_plan = i2 - i0 if np.isfinite(preis).all() else i1 - i0
     if speicher is not None:
         erg.speicher_ref = eigenverbrauch(speicher, last + sum(erg.lastgang_kw(False).values()),
-                                          pv if pv is not None else np.zeros(len(last)), i1 - i0)
+                                          pv if pv is not None else np.zeros(len(last)), n_plan)
         erg.speicher_opt = erg.speicher_ref             # gilt weiter, falls die Optimierung scheitert
     if not geraete and speicher is None:
         return erg
     opt = optimiere(preis, geraete, fenster, last, grenze_kw, eauto_flexibel,
                     eauto_pmin_kw=eauto_pmin_kw, steuve_grenze_kw=deckel_opt,
-                    pv_kw=pv_opt, verguetung_ct=verg, speicher=speicher, n_tag=i1 - i0)
+                    pv_kw=pv_opt, verguetung_ct=verg, speicher=speicher, n_plan=n_plan, mitternacht=i1 - i0)
     erg.status = opt.status
     if opt.status != "Optimal" and grenze_kw is not None:
         opt = optimiere(preis, geraete, fenster, last, None, eauto_flexibel,
                         eauto_pmin_kw=eauto_pmin_kw, steuve_grenze_kw=deckel_opt,
-                        pv_kw=pv_opt, verguetung_ct=verg, speicher=speicher, n_tag=i1 - i0)   # Rückfall ohne Grenze
+                        pv_kw=pv_opt, verguetung_ct=verg, speicher=speicher, n_plan=n_plan, mitternacht=i1 - i0)   # Rückfall ohne Grenze
         erg.status = "Grenze unerfüllbar"
     if opt.status == "Optimal":
         erg.opt_last_kw = opt.last_kw
         erg.speicher_opt = opt.speicher
+        erg.speicherwert_ct, erg.lastwert_ct = opt.speicherwert_ct, opt.lastwert_ct
     return erg

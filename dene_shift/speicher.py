@@ -7,8 +7,11 @@ gelten auf der Wechselstromseite, also so, wie sie der Zähler sieht.
 
 Festlegungen
     - Der Speicher speist nie ins Netz ein, er versorgt nur das Haus (wie Stute et al. 2024, Fußnote 6).
-    - Er arbeitet am gewählten Tag (0 bis 24 Uhr). Der Ladestand um 24 Uhr ist gleich dem um 0 Uhr, damit kein
-      Strom verschenkt oder geborgt wird (wie Stute et al. 2024, S. 7). Die Höhe dieses Ladestands ist frei.
+    - Er plant über den gewählten Tag und den Folgetag. Am Ende des Folgetags ist er so voll wie am Anfang, damit
+      kein Strom verschenkt oder geborgt wird (wie Stute et al. 2024, S. 7). Die Höhe dieses Ladestands ist frei.
+      Fehlen Börsenpreise für den Folgetag, plant er nur den gewählten Tag.
+    - Strom, der um 24 Uhr mehr oder weniger im Speicher ist als um 0 Uhr, wird dem gewählten Tag gutgeschrieben
+      oder belastet (``tageskosten.py``).
     - Selbstentladung, Standby-Verbrauch, Alterung und Anschaffungskosten sind nicht enthalten.
 """
 from __future__ import annotations
@@ -48,24 +51,24 @@ class Fahrplan:
     ladestand_kwh: np.ndarray       # ein Wert mehr als Viertelstunden (Ende)
 
 
-def eigenverbrauch(speicher: Speicher, last_kw: np.ndarray, pv_kw: np.ndarray, n_tag: int) -> Fahrplan:
+def eigenverbrauch(speicher: Speicher, last_kw: np.ndarray, pv_kw: np.ndarray, n: int) -> Fahrplan:
     """Referenz „wie geplant“: Überschuss laden, bei Bedarf entladen, ohne Blick auf den Strompreis.
 
-    Der Tag wird so lange wiederholt, bis der Ladestand am Ende gleich dem am Anfang ist.
+    Der Zeitraum (``n`` Viertelstunden) wird so lange wiederholt, bis der Ladestand am Ende gleich dem am Anfang ist.
     """
     eta, start = speicher.eta, 0.0
     differenz = np.asarray(pv_kw, float) - np.asarray(last_kw, float)
     for _ in range(100):
         laden, entladen = np.zeros(len(differenz)), np.zeros(len(differenz))
         stand = np.full(len(differenz) + 1, start)
-        for t in range(n_tag):
+        for t in range(n):
             if differenz[t] > 0:
                 laden[t] = min(differenz[t], speicher.leistung_kw, (speicher.kapazitaet_kwh - stand[t]) / (eta * DT_H))
             else:
                 entladen[t] = min(-differenz[t], speicher.leistung_kw, stand[t] * eta / DT_H)
             stand[t + 1] = stand[t] + (eta * laden[t] - entladen[t] / eta) * DT_H
-        stand[n_tag:] = stand[n_tag]
-        if abs(stand[n_tag] - start) < 1e-9:
+        stand[n:] = stand[n]
+        if abs(stand[n] - start) < 1e-9:
             break
-        start = float(stand[n_tag])
+        start = float(stand[n])
     return Fahrplan(laden, entladen, stand)
