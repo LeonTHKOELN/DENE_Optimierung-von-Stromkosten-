@@ -235,6 +235,8 @@ energie = tagesenergie_kwh(erg, tag)
 kwh_tag = sum(energie.values())
 fix_ct = fixkosten_ct(modul3)
 OHNE_PV = "Festpreis ohne PV"
+DYNAMISCH = "Dynamisch mit PV" if pv_an else "Dynamisch"
+DYN_REF = f"{DYNAMISCH}, wie geplant"
 FEST = ("Festpreis mit PV" + (", optimiert" if geraete else "")) if pv_an else "Festpreis"
 vergleich = {FEST: kosten_festpreis(erg_fest, tag, festpreis, optimiert=True)}
 if pv_an and geraete:
@@ -242,8 +244,8 @@ if pv_an and geraete:
 if pv_an:       # derselbe Verbrauch ohne Anlage: beim Festpreis ist die Uhrzeit egal, deshalb keine Optimierung
     vergleich = {OHNE_PV: {name: kwh * festpreis for name, kwh in energie.items()}} | vergleich
 if geraete:
-    vergleich["Dynamisch, wie geplant"] = kosten_dynamisch(erg, tag, False, fix_ct)
-DYN = "Dynamisch, optimiert" if geraete else "Dynamisch"
+    vergleich[DYN_REF] = kosten_dynamisch(erg, tag, False, fix_ct)
+DYN = f"{DYNAMISCH}, optimiert" if geraete else DYNAMISCH
 vergleich[DYN] = kosten_dynamisch(erg, tag, True, fix_ct)
 summe = {name: sum(k.values()) for name, k in vergleich.items()}
 k_fest, k_opt = summe[FEST], summe[DYN]
@@ -251,7 +253,6 @@ k_fest, k_opt = summe[FEST], summe[DYN]
 st.markdown(f"**Tageskosten des ganzen Haushalts** ({kwh_tag:.1f} kWh, davon {energie[HAUSHALT]:.1f} kWh "
             .replace(".", ",") + f"{'Restlast' if geraete else 'Haushaltslast'} {kurzname})")
 FEST_REF = "Festpreis mit PV, wie geplant"
-DYN_REF = "Dynamisch, wie geplant"
 mit_ref = pv_an and bool(geraete)              # nur mit PV hängen die Kosten beim Festpreis von der Uhrzeit ab
 schnitt = f"{k_opt / kwh_tag:.1f} ct/kWh".replace(".", ",")
 schnitt_fest = f"{k_fest / kwh_tag:.1f} ct/kWh".replace(".", ",")
@@ -280,9 +281,9 @@ for spalte, (name, delta, hilfe) in zip(spalten, kacheln):
 hilfe_schnitt = ("Tageskosten geteilt durch Tagesverbrauch, inklusive Fixkosten"
                  + (", PV-Eigenverbrauch und Einspeiseerlös" if pv_an else ""))
 if mit_ref:         # fünf Kostenkacheln füllen die Zeile, der Durchschnittspreis steht deshalb darunter
-    st.caption(f"Ø Preis optimiert: dynamisch {schnitt}, Festpreis mit PV {schnitt_fest}", help=hilfe_schnitt)
+    st.caption(f"Ø Preis optimiert, mit PV: dynamisch {schnitt}, Festpreis {schnitt_fest}", help=hilfe_schnitt)
 else:
-    spalten[-1].metric("Ø Preis dynamisch" + (", optimiert" if geraete else ""), schnitt,
+    spalten[-1].metric("Ø Preis dynamisch" + (" mit PV" if pv_an else "") + (", optimiert" if geraete else ""), schnitt,
                        f"{'Festpreis mit PV' if pv_an else 'Festpreis'} {schnitt_fest}", delta_color="off",
                        delta_arrow="off", help=hilfe_schnitt)
 

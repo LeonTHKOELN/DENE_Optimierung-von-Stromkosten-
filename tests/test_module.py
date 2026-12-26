@@ -398,7 +398,8 @@ def test_app_mit_pv():
         assert not app.exception and not app.error
     app.date_input(key="tag").set_value(date(2026, 6, 21)).run()
     assert [m.label for m in app.metric[:5]] == ["Festpreis ohne PV", "Festpreis mit PV, wie geplant",
-                                                 "Festpreis mit PV, optimiert", "Dynamisch, wie geplant", "Dynamisch, optimiert"]
+                                                 "Festpreis mit PV, optimiert", "Dynamisch mit PV, wie geplant",
+                                                 "Dynamisch mit PV, optimiert"]
     assert zahl(app.metric[2]) <= zahl(app.metric[1]) + 0.01 and zahl(app.metric[4]) <= zahl(app.metric[3]) + 0.01
     abend = zahl(app.metric[4])
     app.time_input(key="s_E-Auto").set_value(time(12, 0)).run()    # Auto steht ab mittags zu Hause
