@@ -27,7 +27,7 @@ from dene_shift.tageskosten import (FIXKOSTEN, HAUSHALT, PV_EIGEN, PV_ERLOES, fi
                                     kosten_dynamisch, kosten_festpreis, tagesenergie_kwh)
 from dene_shift.tarif import STROMSTEUER_2027, Tarif, endkundenpreis
 
-st.set_page_config(page_title="DENE – Dynamischer Stromtarif", layout="wide")
+st.set_page_config(page_title="DENE – Stromkostenoptimierung", layout="wide")
 
 FARBEN = {"Waschmaschine": "#2a78d6", "Trockner": "#e07b39", "Waschtrockner": "#7b52ab",
           "Spülmaschine": "#1e9e6a", "E-Auto": "#d4a017"}
@@ -58,9 +58,9 @@ def pv_profil() -> pd.Series:
 
 
 # ---------------------------------------------------------------- Einstellungen
-st.title("Lohnt sich der dynamische Stromtarif?")
-st.caption("Stromkosten des ganzen Haushalts an einem Tag: Festpreis im Vergleich zum dynamischen Tarif, "
-           "mit Geräten wie geplant oder kostenoptimal verschoben.")
+st.title("Stromkostenoptimierung im Privathaushalt")
+st.caption("Stromkosten eines Tages mit Festpreis und dynamischem Tarif, "
+           "auf Wunsch mit steuerbaren Geräten und PV-Anlage.")
 
 
 def euro(ct: float, vorzeichen: bool = False) -> str:

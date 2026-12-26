@@ -1,4 +1,4 @@
-# DENE – Lohnt sich der dynamische Stromtarif? (Kohorte 1)
+# DENE – Stromkostenoptimierung im Privathaushalt (Kohorte 1)
 
 Streamlit-App: Für einen gewählten Tag vergleicht sie die Stromkosten des ganzen Haushalts beim Festpreis und beim
 dynamischen Tarif (festes Netzentgelt oder § 14a Modul 3) und zeigt, wie viel das Verschieben von Waschtrockner,
