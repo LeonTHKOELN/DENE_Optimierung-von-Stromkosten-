@@ -428,3 +428,10 @@ def test_app_lastprofil_in_der_hilfe():
         assert "data:image/svg+xml;base64," in app.checkbox(key=f"a_{name}").help
     app.slider(key="km").set_value(100).run()                  # E-Auto-Profil folgt der Strecke
     assert "18,10 kWh" in app.checkbox(key="a_E-Auto").help and not app.exception
+
+
+def test_app_dimmung_wird_angezeigt():
+    app = _app()
+    assert not app.info
+    app.checkbox(key="dimm_an").set_value(True).run()
+    assert not app.exception and "ab 18:00 Uhr für 2 h" in app.info[0].value

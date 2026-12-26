@@ -22,8 +22,10 @@ Später genügen `source .venv/bin/activate` und die letzte Zeile. Tests: `pytho
 
 ## Bedienung
 
-- **Seitenleiste:** Haushaltslast für die Rechnung (SFH28 oder H25), § 14a Modul 3, Stromsteuer 2027, Festpreis,
-  Lieferantenaufschlag, PV-Anlage, Leistungsgrenzen und Geräte mit geplantem Start und „fertig in max. h“ (Flexibilitätsfenster).
+- **Seitenleiste:** oben § 14a Modul 3, PV-Anlage und die steuerbaren Geräte mit geplantem Start und „fertig in max. h“
+  (Flexibilitätsfenster). Eingeklappt darunter:
+  - „Preise anpassen“: Festpreis, Lieferantenaufschlag, Stromsteuer 2027
+  - „Haushalt und Netzanschluss“: Haushaltslast (SFH28 oder H25), Hausanschluss, § 14a-Dimmung
 - **Hauptseite:** Jeder Tag im Jahr 2026 ist wählbar. Darunter stehen:
   - Tageskosten des ganzen Haushalts: Festpreis, dynamisch wie geplant, dynamisch optimiert, Ø Preis;
     mit PV-Anlage zusätzlich der Festpreis ohne PV als Vergleich
