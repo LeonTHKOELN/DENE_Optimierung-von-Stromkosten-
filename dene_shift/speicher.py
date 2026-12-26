@@ -6,6 +6,7 @@
 gelten auf der Wechselstromseite, also so, wie sie der Zähler sieht.
 
 Festlegungen
+    - Der Speicher lädt nur PV-Überschuss (wie Stute et al. 2024, S. 7). Laden aus dem Netz ist eine Option (``netzladen``).
     - Der Speicher speist nie ins Netz ein, er versorgt nur das Haus (wie Stute et al. 2024, Fußnote 6).
     - Er plant über den gewählten Tag und den Folgetag. Am Ende des Folgetags ist er so voll wie am Anfang, damit
       kein Strom verschenkt oder geborgt wird (wie Stute et al. 2024, S. 7). Die Höhe dieses Ladestands ist frei.
@@ -33,6 +34,7 @@ class Speicher:
     kapazitaet_kwh: float = KAPAZITAET_KWH      # nutzbar
     leistung_kw: float = KAPAZITAET_KWH * C_RATE
     wirkungsgrad: float = WIRKUNGSGRAD_GESAMT   # Laden und Entladen zusammen
+    netzladen: bool = False                     # darf die Optimierung auch mit Netzstrom laden?
 
     def __post_init__(self) -> None:
         if self.kapazitaet_kwh < 0 or self.leistung_kw < 0 or not 0 < self.wirkungsgrad <= 1:

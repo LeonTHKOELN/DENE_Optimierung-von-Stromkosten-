@@ -144,13 +144,18 @@ with st.sidebar:
                            "enthalten.")
     speicher = None
     if st.toggle(f"Batteriespeicher ({KAPAZITAET_KWH:g} kWh)", value=False, key="speicher_an",
-                 help="Speichert PV-Überschuss für später. Beim dynamischen Tarif lädt die Optimierung auch billigen "
-                      "Netzstrom. Der Speicher versorgt nur das Haus und speist nichts ins Netz ein. "
+                 help="Speichert PV-Überschuss für später. Der Speicher versorgt nur das Haus und speist nichts ins Netz ein. "
                       "Anschaffungskosten sind nicht enthalten."):
         kapazitaet = st.number_input("Nutzbare Kapazität (kWh)", 1.0, 30.0, KAPAZITAET_KWH, 1.0, key="speicher_kwh",
                                      help="Lade- und Entladeleistung wachsen mit: 0,5 kW je kWh (Daten-Logbuch, SFH28).")
-        speicher = Speicher(kapazitaet, kapazitaet * C_RATE)
+        netzladen = st.checkbox("Auch aus dem Netz laden", value=False, key="netzladen",
+                                help="Aus: der Speicher lädt nur PV-Überschuss (wie Stute et al. 2024). An: die Optimierung "
+                                     "darf auch billigen Netzstrom laden, außer während einer § 14a-Dimmung.")
+        speicher = Speicher(kapazitaet, kapazitaet * C_RATE, netzladen=netzladen)
         st.caption(f"{speicher.leistung_kw:.1f} kW, Wirkungsgrad {WIRKUNGSGRAD_GESAMT:.0%}".replace(".", ","))
+        if not pv_an and not netzladen:
+            st.info("Ohne PV-Anlage hat der Speicher nichts zu laden und bleibt aus.")
+            speicher = None
     st.subheader("Steuerbare Geräte")
     eauto_flex, pmin_ev = False, 0.0
     geraete = []
@@ -456,7 +461,7 @@ if pv_an:
     p[3].metric("Einspeisung ohne Vergütung", f"{ueberschuss[heute & ~verguetet].sum() / 4:.1f} kWh".replace(".", ","),
                 help="Negativer Börsenpreis (§ 51 EEG)")
     if abgeregelt[heute].sum() > 0:
-        st.caption("Bei negativem Endpreis regelt die Optimierung die Anlage ab, weil Netzbezug dann bezahlt wird: "
+        st.caption("Bei negativem Endpreis regelt die Optimierung die Anlage ab (soweit der Speicher sie nicht nutzt), weil Netzbezug dann bezahlt wird: "
                    + f"{abgeregelt[heute].sum() / 4:.1f} kWh".replace(".", ",") + ".")
     f = go.Figure()
     for werte, titel, farbe in [(eigen_kw, "Eigenverbrauch", PV_FARBE),
@@ -481,20 +486,22 @@ if speicher:
     aus_pv = speicher_aus_pv_kw(erg, True)
     heute = np.asarray(erg.index.date == tag)
     um_24 = int(heute.sum())
-    q = st.columns(4)
+    q = st.columns(3 + speicher.netzladen)
     q[0].metric("Geladen aus PV", f"{aus_pv[heute].sum() / 4:.1f} kWh".replace(".", ","))
-    q[1].metric("Geladen aus dem Netz", f"{(plan.laden_kw - aus_pv)[heute].sum() / 4:.1f} kWh".replace(".", ","))
-    q[2].metric("Ans Haus abgegeben", f"{plan.entladen_kw[heute].sum() / 4:.1f} kWh".replace(".", ","),
+    if speicher.netzladen:
+        q[1].metric("Geladen aus dem Netz", f"{(plan.laden_kw - aus_pv)[heute].sum() / 4:.1f} kWh".replace(".", ","))
+    q[-2].metric("Ans Haus abgegeben", f"{plan.entladen_kw[heute].sum() / 4:.1f} kWh".replace(".", ","),
                 f"wie geplant {plan_ref.entladen_kw[heute].sum() / 4:.1f} kWh".replace(".", ","), delta_color="off",
                 delta_arrow="off", help="„Wie geplant“: lädt nur PV-Überschuss und entlädt bei Bedarf, ohne auf den Preis zu achten.")
-    q[3].metric("Ladestand um 24 Uhr", f"{plan.ladestand_kwh[um_24]:.1f} kWh".replace(".", ","),
+    q[-1].metric("Ladestand um 24 Uhr", f"{plan.ladestand_kwh[um_24]:.1f} kWh".replace(".", ","),
                 f"um 0 Uhr {plan.ladestand_kwh[0]:.1f} kWh".replace(".", ","), delta_color="off", delta_arrow="off",
                 help="Der Unterschied zählt in den Tageskosten mit dem Wert, den der Strom am Folgetag hat: "
                      + euro(restwert_ct(erg, tag, True), True) + ".")
     f = make_subplots(specs=[[{"secondary_y": True}]])
     f.add_scatter(x=x, y=aus_pv, name="Lädt aus PV", stackgroup="s", fillcolor=PV_FARBE, line=dict(width=0, shape="hv"))
-    f.add_scatter(x=x, y=plan.laden_kw - aus_pv, name="Lädt aus dem Netz", stackgroup="s", fillcolor="#64748b",
-                  line=dict(width=0, shape="hv"))
+    if speicher.netzladen:
+        f.add_scatter(x=x, y=plan.laden_kw - aus_pv, name="Lädt aus dem Netz", stackgroup="s", fillcolor="#64748b",
+                      line=dict(width=0, shape="hv"))
     f.add_scatter(x=x, y=-plan.entladen_kw, name="Entlädt ins Haus", stackgroup="e", fillcolor=SPEICHER_FARBE,
                   line=dict(width=0, shape="hv"))
     f.update_traces(hovertemplate="%{y:.2f} kW")
@@ -556,11 +563,11 @@ with st.expander("So wird gerechnet"):
   Vergütung {VERGUETUNG_CT:.1f} ct/kWh, bei negativem Börsenpreis 0. Der Festpreis wird mit PV ebenfalls optimiert. Der Ertrag gilt als
   bekannt, die Ersparnis ist also eine Obergrenze. Anschaffungskosten sind nicht enthalten.
 - **Batteriespeicher** (wenn eingeschaltet): {KAPAZITAET_KWH:g} kWh nutzbar, 0,5 kW je kWh, Wirkungsgrad {WIRKUNGSGRAD_GESAMT:.0%} für Laden und
-  Entladen zusammen. „Wie geplant“ lädt nur PV-Überschuss und entlädt bei Bedarf. Optimiert lädt er auch billigen Netzstrom, außer
-  während einer § 14a-Dimmung. Er speist nichts ein. Er plant über Tag und Folgetag und ist am Ende so voll wie am Anfang.
+  Entladen zusammen. Er lädt nur PV-Überschuss. „Wie geplant“ entlädt er, sobald das Haus Strom braucht, optimiert dann, wenn es am
+  meisten spart. Mit „Auch aus dem Netz laden“ darf die Optimierung auch billigen Netzstrom laden, außer während einer § 14a-Dimmung. Er speist nichts ein. Er plant über Tag und Folgetag und ist am Ende so voll wie am Anfang.
   Liegt um 24 Uhr mehr Strom im Speicher als um 0 Uhr, wird das gutgeschrieben, sonst abgezogen. Wert je kWh: so viel, wie eine
   zusätzliche kWh am Folgetag spart (Schattenpreis der Optimierung).
-  Ohne PV bringt er beim Festpreis nichts und bleibt dort aus. Anschaffung, Alterung und Standby-Verbrauch sind nicht enthalten.
+  Ohne PV bringt er beim Festpreis nichts. Anschaffung, Alterung und Standby-Verbrauch sind nicht enthalten.
 - **Daten:** Stand des Excel-Datenlogbuchs. Aktualisieren mit `python daten_aus_logbuch.py <Logbuch.xlsx>`.
 - **Haushalt SFH28 (Annahme):** gemessene Viertelstundenwerte 2019 (WPuQ), übertragen auf 2026. Jeder Tag bekommt
   einen Tag aus 2019 mit gleichem Tagtyp, in der Regel mit gleichem Wochentag (Feiertage NRW).

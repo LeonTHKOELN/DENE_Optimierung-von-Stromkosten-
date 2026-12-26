@@ -137,15 +137,17 @@ def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet
         return erg
     opt = optimiere(preis, geraete, fenster, last, grenze_kw, eauto_flexibel,
                     eauto_pmin_kw=eauto_pmin_kw, steuve_grenze_kw=deckel_opt,
-                    pv_kw=pv_opt, verguetung_ct=verg, speicher=speicher, n_plan=n_plan, mitternacht=i1 - i0)
+                    pv_kw=pv if speicher else pv_opt, verguetung_ct=verg, speicher=speicher, n_plan=n_plan, mitternacht=i1 - i0)
     erg.status = opt.status
     if opt.status != "Optimal" and grenze_kw is not None:
         opt = optimiere(preis, geraete, fenster, last, None, eauto_flexibel,
                         eauto_pmin_kw=eauto_pmin_kw, steuve_grenze_kw=deckel_opt,
-                        pv_kw=pv_opt, verguetung_ct=verg, speicher=speicher, n_plan=n_plan, mitternacht=i1 - i0)   # Rückfall ohne Grenze
+                        pv_kw=pv if speicher else pv_opt, verguetung_ct=verg, speicher=speicher, n_plan=n_plan, mitternacht=i1 - i0)   # Rückfall ohne Grenze
         erg.status = "Grenze unerfüllbar"
     if opt.status == "Optimal":
         erg.opt_last_kw = opt.last_kw
         erg.speicher_opt = opt.speicher
+        if speicher is not None and pv is not None:
+            erg.pv_opt_kw = opt.pv_kw
         erg.speicherwert_ct, erg.lastwert_ct = opt.speicherwert_ct, opt.lastwert_ct
     return erg

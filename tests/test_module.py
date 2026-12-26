@@ -452,17 +452,17 @@ def _sp_fall(preis, last, pv=None, sp=None):
 def test_speicher_netzladen_handrechnung():
     """Laden zu 10 ct, Entladen zu 30 ct. 0,5 kWh Bedarf brauchen bei 80 % Wirkungsgrad 0,625 kWh Netzstrom."""
     from dene_shift.speicher import Speicher
-    plan = _sp_fall([10, 30], [0, 2], sp=Speicher(10, 5, 0.8))
+    plan = _sp_fall([10, 30], [0, 2], sp=Speicher(10, 5, 0.8, netzladen=True))
     assert plan.laden_kw == pytest.approx([2.5, 0]) and plan.entladen_kw == pytest.approx([0, 2])
     # Preisabstand kleiner als die Verluste: 25 / 0,8 = 31,25 > 30, der Speicher bleibt aus
-    plan = _sp_fall([25, 30], [0, 2], sp=Speicher(10, 5, 0.8))
+    plan = _sp_fall([25, 30], [0, 2], sp=Speicher(10, 5, 0.8, netzladen=True))
     assert plan.laden_kw.sum() == pytest.approx(0, abs=1e-6)
 
 
 def test_speicher_speist_nicht_ein():
     """Netzstrom für 1 ct laden und für 7,7 ct verkaufen würde sich lohnen, ist aber ausgeschlossen."""
     from dene_shift.speicher import Speicher
-    plan = _sp_fall([1, 1, 1], [0, 0, 0], pv=[0, 1, 0], sp=Speicher(10, 5, 0.9))
+    plan = _sp_fall([1, 1, 1], [0, 0, 0], pv=[0, 1, 0], sp=Speicher(10, 5, 0.9, netzladen=True))
     assert plan.entladen_kw.sum() == pytest.approx(0, abs=1e-6)
 
 
@@ -473,9 +473,9 @@ def test_speicher_eigenverbrauch_handrechnung():
     assert plan.entladen_kw == pytest.approx([0, 4, 1])
 
 
-@pytest.mark.parametrize("tag", ["2026-02-10", "2026-03-29", "2026-08-12", "2026-10-25", "2026-12-03"])
-@pytest.mark.parametrize("mit_pv", [True, False])
-def test_speicher_bilanz_am_ganzen_tag(tag, mit_pv):
+@pytest.mark.parametrize("tag", ["2026-02-10", "2026-03-29", "2026-08-12", "2026-10-25", "2026-12-03", "2026-04-26"])
+@pytest.mark.parametrize("mit_pv, netzladen", [(True, False), (True, True), (False, True)])
+def test_speicher_bilanz_am_ganzen_tag(tag, mit_pv, netzladen):
     from dene_shift.auswertung import tag_konkret
     from dene_shift.haushalt import lade_sfh28
     from dene_shift.preise import lade_mitgeliefert
@@ -484,7 +484,7 @@ def test_speicher_bilanz_am_ganzen_tag(tag, mit_pv):
     from dene_shift.tageskosten import kosten_dynamisch, restwert_ct
     boerse = lade_mitgeliefert(2026)[0]
     pv = dict(pv_kw=pv_leistung(), verguetung_ct=einspeiseverguetung(boerse)) if mit_pv else {}
-    t, sp = pd.Timestamp(tag), Speicher()
+    t, sp = pd.Timestamp(tag), Speicher(netzladen=netzladen)
 
     def rechne(speicher):
         return tag_konkret(endkundenpreis(boerse, Tarif(), True)["brutto"], lade_sfh28()["kw"], [], t, grenze_kw=30,
@@ -498,6 +498,8 @@ def test_speicher_bilanz_am_ganzen_tag(tag, mit_pv):
         assert plan.laden_kw.sum() * sp.wirkungsgrad == pytest.approx(plan.entladen_kw.sum(), abs=1e-3)
         assert np.minimum(plan.laden_kw, plan.entladen_kw).max() < 1e-4         # nie beides zugleich
         assert np.minimum(einspeisung, plan.entladen_kw).max() < 1e-4           # kein Speicherstrom ins Netz
+        if not netzladen:
+            assert np.minimum(bezug, plan.laden_kw).max() < 1e-4                # lädt nur PV-Überschuss
         direkt = (erg.preis_ct * bezug - (erg.verguetung_ct * einspeisung if mit_pv else 0))[heute].sum() / 4
         assert sum(kosten_dynamisch(erg, t, opt, 0).values()) + restwert_ct(erg, t, opt) == pytest.approx(direkt, abs=0.01)
     kosten = [sum(kosten_dynamisch(e, t, o, 0).values()) for e, o in ((erg, True), (erg, False), (rechne(None), True))]
@@ -510,6 +512,9 @@ def test_app_mit_speicher():
     app = _app()
     fest = app.metric[0].value
     app.toggle(key="speicher_an").set_value(True).run()
+    assert not app.exception and app.checkbox(key="netzladen").value is False
+    assert app.metric[1].label == "Dynamisch" and "Ohne PV-Anlage" in app.info[0].value      # Speicher bleibt aus
+    app.checkbox(key="netzladen").set_value(True).run()
     assert not app.exception and app.metric[0].label == "Festpreis" and app.metric[0].value == fest
     assert app.metric[2].label == "Dynamisch mit Speicher, optimiert"
     app.toggle(key="pv_an").set_value(True).run()
@@ -536,7 +541,7 @@ def test_speicherwert_handrechnung():
     """Folgetag 40 ct, Tag 1 10 ct: Eine kWh mehr um Mitternacht ersetzt bei 80 % Wirkungsgrad 0,894 kWh Netzstrom."""
     from dene_shift.optimierung import optimiere
     from dene_shift.speicher import Speicher
-    opt = optimiere(np.array([10, 10, 40, 40.0]), [], [], np.array([0, 0, 4, 4.0]), None, speicher=Speicher(1, 5, 0.8), n_plan=4,
+    opt = optimiere(np.array([10, 10, 40, 40.0]), [], [], np.array([0, 0, 4, 4.0]), None, speicher=Speicher(1, 5, 0.8, netzladen=True), n_plan=4,
                     mitternacht=2)
     assert opt.speicher.ladestand_kwh[2] == pytest.approx(1)                # voll in den teuren Tag
     assert opt.speicherwert_ct[1] == pytest.approx(40 * 0.8 ** 0.5)
