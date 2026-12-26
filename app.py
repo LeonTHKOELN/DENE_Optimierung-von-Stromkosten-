@@ -355,6 +355,15 @@ with st.expander("Preisbestandteile (ct/kWh, netto)", expanded=False):
 ], columns=["Bestandteil", "Wert", "Quelle"]), hide_index=True, width="stretch")
 
 # ---------------------------------------------------------------- Diagramm
+def gleiche_zeitachse(f: go.Figure) -> None:
+    """Tag und Folgetag mit gleichen Rändern, damit alle Zeitdiagramme genau untereinander stehen."""
+    f.update_layout(margin=dict(l=60, r=60))
+    f.update_xaxes(range=[x[0], x[-1] + pd.Timedelta(minutes=15)], tickformat="%H:%M\n%d.%m.", dtick=6 * 3600 * 1000,
+                   tick0=x[0], domain=[0, 1])
+    f.update_yaxes(automargin=False)
+    f.add_vline(x=pd.Timestamp(tag) + pd.Timedelta(days=1), line=dict(color="#999", dash="dot"))
+
+
 last_ref, last_opt = erg.lastgang_kw(False), erg.lastgang_kw(True)
 fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.09, row_heights=[0.5, 0.5],
                     subplot_titles=("Strompreis je Viertelstunde: Bestandteile (Flächen) und Endpreis brutto (Linie)",
@@ -382,7 +391,6 @@ if speicher:
                     line=dict(width=0, shape="hv"), row=2, col=1)
 fig.add_scatter(x=x, y=erg.grundlast_kw + sum(last_ref.values()), name="wie geplant",
                 line=dict(color="#222", dash="dash", width=1.5, shape="hv"), row=2, col=1)
-fig.add_vline(x=pd.Timestamp(tag) + pd.Timedelta(days=1), line=dict(color="#999", dash="dot"))
 if pv_an:
     fig.add_scatter(x=x, y=erg.pv_kw, name="PV-Leistung", line=dict(color=PV_FARBE, width=2, shape="hv"), row=2, col=1)
 # Leistungsgrenze nur einzeichnen, wenn der Netzbezug sie überschreitet (wie geplant oder optimiert)
@@ -404,7 +412,7 @@ fig.add_annotation(x=bekannt, y=0.04, yref="y domain", yanchor="bottom", xanchor
 fig.update_layout(height=760, hovermode="x unified", legend=dict(orientation="h", y=-0.16),
                   margin=dict(t=40, l=10, r=10))
 fig.update_traces(hovertemplate="%{y:.2f}")
-fig.update_xaxes(tickformat="%H:%M\n%d.%m.")
+gleiche_zeitachse(fig)
 fig.update_xaxes(title_text="Uhrzeit (Ortszeit, Tag und Folgetag)", row=2, col=1)
 fig.update_yaxes(title_text="Preis in ct/kWh", row=1, col=1)
 fig.update_yaxes(title_text="Leistung in kW", row=2, col=1)
@@ -457,10 +465,10 @@ if pv_an:
                                 *([(abgeregelt, "Abgeregelt", "#e7e5e4")] if abgeregelt.sum() > 0 else [])]:
         f.add_scatter(x=x, y=werte, name=titel, stackgroup="pv", fillcolor=farbe, line=dict(width=0, shape="hv"))
     f.add_scatter(x=x, y=last_heute, name="Verbrauch gesamt", line=dict(color="#111", width=1.5, shape="hv"))
-    f.add_vline(x=pd.Timestamp(tag) + pd.Timedelta(days=1), line=dict(color="#999", dash="dot"))
     f.update_layout(height=340, hovermode="x unified", legend=dict(orientation="h", y=-0.3), margin=dict(t=10, l=10, r=10, b=10))
     f.update_traces(hovertemplate="%{y:.2f} kW")
-    f.update_xaxes(tickformat="%H:%M\n%d.%m.", title_text="Uhrzeit (Ortszeit, Tag und Folgetag)")
+    f.update_xaxes(title_text="Uhrzeit (Ortszeit, Tag und Folgetag)")
+    gleiche_zeitachse(f)
     f.update_yaxes(title_text="Leistung in kW", rangemode="tozero")
     st.plotly_chart(f, width="stretch", key="fig_pv")
 
@@ -477,22 +485,21 @@ if speicher:
                 f"wie geplant {plan_ref.entladen_kw.sum() / 4:.1f} kWh".replace(".", ","), delta_color="off", delta_arrow="off",
                 help="„Wie geplant“: lädt nur PV-Überschuss und entlädt bei Bedarf, ohne auf den Preis zu achten.")
     q[3].metric("Verluste", f"{(plan.laden_kw - plan.entladen_kw).sum() / 4:.1f} kWh".replace(".", ","))
-    tag_i = np.append(np.asarray(erg.index.date == tag), False)[:-1]
-    xt, n_t = x[tag_i], int(tag_i.sum())
     f = make_subplots(specs=[[{"secondary_y": True}]])
-    f.add_scatter(x=xt, y=aus_pv[tag_i], name="Lädt aus PV", stackgroup="s", fillcolor=PV_FARBE, line=dict(width=0, shape="hv"))
-    f.add_scatter(x=xt, y=(plan.laden_kw - aus_pv)[tag_i], name="Lädt aus dem Netz", stackgroup="s", fillcolor="#64748b",
+    f.add_scatter(x=x, y=aus_pv, name="Lädt aus PV", stackgroup="s", fillcolor=PV_FARBE, line=dict(width=0, shape="hv"))
+    f.add_scatter(x=x, y=plan.laden_kw - aus_pv, name="Lädt aus dem Netz", stackgroup="s", fillcolor="#64748b",
                   line=dict(width=0, shape="hv"))
-    f.add_scatter(x=xt, y=-plan.entladen_kw[tag_i], name="Entlädt ins Haus", stackgroup="e", fillcolor=SPEICHER_FARBE,
+    f.add_scatter(x=x, y=-plan.entladen_kw, name="Entlädt ins Haus", stackgroup="e", fillcolor=SPEICHER_FARBE,
                   line=dict(width=0, shape="hv"))
     f.update_traces(hovertemplate="%{y:.2f} kW")
-    xs = pd.date_range(xt[0], periods=n_t + 1, freq="15min")
-    f.add_scatter(x=xs, y=plan.ladestand_kwh[:n_t + 1], name="Ladestand", line=dict(color="#111", width=2),
+    xs = x.append(x[-1:] + pd.Timedelta(minutes=15))       # Ladestand gilt am Anfang jeder Viertelstunde, plus Endwert
+    f.add_scatter(x=xs, y=plan.ladestand_kwh, name="Ladestand", line=dict(color="#111", width=2),
                   hovertemplate="%{y:.1f} kWh", secondary_y=True)
-    f.add_scatter(x=xs, y=plan_ref.ladestand_kwh[:n_t + 1], name="Ladestand wie geplant",
+    f.add_scatter(x=xs, y=plan_ref.ladestand_kwh, name="Ladestand wie geplant",
                   line=dict(color="#111", width=1.2, dash="dash"), hovertemplate="%{y:.1f} kWh", secondary_y=True)
     f.update_layout(height=340, hovermode="x unified", legend=dict(orientation="h", y=-0.3), margin=dict(t=10, l=10, r=10, b=10))
-    f.update_xaxes(tickformat="%H:%M", title_text="Uhrzeit (Ortszeit, nur gewählter Tag)")
+    f.update_xaxes(title_text="Uhrzeit (Ortszeit, Tag und Folgetag)")
+    gleiche_zeitachse(f)
     f.update_yaxes(title_text="Leistung in kW", range=[-speicher.leistung_kw * 1.05, speicher.leistung_kw * 1.05], secondary_y=False)
     f.update_yaxes(title_text="Ladestand in kWh", range=[-speicher.kapazitaet_kwh * 1.05, speicher.kapazitaet_kwh * 1.05],
                    tickvals=[0, speicher.kapazitaet_kwh / 2, speicher.kapazitaet_kwh], showgrid=False, secondary_y=True)

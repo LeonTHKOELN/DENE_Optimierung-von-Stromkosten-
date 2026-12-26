@@ -518,3 +518,15 @@ def test_app_mit_speicher():
     app.checkbox(key="a_E-Auto").set_value(True).run()
     app.checkbox(key="dimm_an").set_value(True).run()
     assert not app.exception and not app.error
+
+
+def test_app_zeitdiagramme_sind_deckungsgleich():
+    import json
+    app = _app()
+    for schalter in ("pv_an", "speicher_an"):
+        app.toggle(key=schalter).set_value(True)
+    app.run()
+    layouts = [json.loads(e.proto.spec)["layout"] for e in app.get("plotly_chart")]
+    zeit = [(la["xaxis"]["range"], la["xaxis"]["domain"], la["margin"]["l"], la["margin"]["r"]) for la in layouts
+            if "Ortszeit" in str(la)]
+    assert not app.exception and len(zeit) == 3 and all(z == zeit[0] for z in zeit)
