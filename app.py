@@ -6,60 +6,74 @@ Die Fachlogik liegt in ``dene_shift`` – diese Datei zeigt nur an.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import time
+from datetime import date, time
 
 import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
 from dene_shift import auswertung as aw
 from dene_shift.geraete import (EAUTO_AKKU_KWH, EAUTO_KM_PRO_TAG, EAUTO_PMIN_1P_KW, EAUTO_PMIN_3P_KW,
                                 EAUTO_SOC_MIN, STANDARD_GERAETE, eauto, eauto_km_max, eauto_soc_ankunft)
+from dene_shift.haushalt import JAHR, VERBRAUCH_KWH, geraete_kwh, lade_sfh28, restfaktor
 from dene_shift.netz import HAUSANSCHLUSS_KW, dimm_profil, mindestleistung_ems
 from dene_shift.preise import lade_mitgeliefert
 from dene_shift.slp import jahresprofil
+from dene_shift.tageskosten import (FIXKOSTEN, HAUSHALT, fixkosten_ct, kosten_dynamisch, kosten_festpreis,
+                                    tagesenergie_kwh)
 from dene_shift.tarif import STROMSTEUER_2027, Tarif, endkundenpreis
 
-st.set_page_config(page_title="DENE – Lastverschiebung", layout="wide")
+st.set_page_config(page_title="DENE – Dynamischer Stromtarif", layout="wide")
 
 FARBEN = {"Waschmaschine": "#2a78d6", "Wäschetrockner": "#e07b39", "Waschtrockner": "#7b52ab",
           "Spülmaschine": "#1e9e6a", "E-Auto": "#d4a017"}
-VERBRAUCH_KWH = 3500          # 3-Personen-Haushalt ohne E-Auto, Stromspiegel 2025 (AP3-Excel)
-TAGTYPEN = {"Werktag": "WT", "Samstag": "SA", "Sonn-/Feiertag": "FT"}
+TAGTYPEN = {"WT": "Werktag", "SA": "Samstag", "FT": "Sonn-/Feiertag"}
+WOCHENTAGE = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+SFH28, H25 = "SFH28 (Messung 2019, angepasst auf 2026)", "Standardlastprofil H25"
 
 
 @st.cache_data(show_spinner="Lade Börsenpreise …")
-def preise(jahr: int) -> pd.Series:
-    return lade_mitgeliefert(jahr)[0]
+def preise() -> pd.Series:
+    return lade_mitgeliefert(JAHR)[0]
 
 
 @st.cache_data
-def h25_original(jahr: int) -> pd.Series:
-    return jahresprofil(jahr, VERBRAUCH_KWH, "NW")["kw"]
+def h25_profil() -> pd.DataFrame:
+    return jahresprofil(JAHR, VERBRAUCH_KWH, "NW")
 
 
 @st.cache_data
-def lastprofil(jahr: int, kwh: float) -> pd.DataFrame:
-    return jahresprofil(jahr, kwh, "NW")
+def sfh28_profil() -> pd.DataFrame:
+    return lade_sfh28()
 
 
 # ---------------------------------------------------------------- Einstellungen
-st.title("Lastverschiebung mit dynamischem Stromtarif")
-st.caption("Börsenpreis (Energy-Charts) + Preisbestandteile 2026 → Endkundenpreis je Viertelstunde. "
-           "Vergleich: Geräte laufen wie geplant oder werden gemeinsam kostenoptimal geplant (MILP).")
+st.title("Lohnt sich der dynamische Stromtarif?")
+st.caption("Stromkosten des ganzen Haushalts an einem Tag: Festpreis im Vergleich zum dynamischen Tarif, "
+           "mit Geräten wie geplant oder kostenoptimal verschoben.")
+
+
+def euro(ct: float, vorzeichen: bool = False) -> str:
+    return f"{ct / 100:{'+' if vorzeichen else ''}.2f} €".replace(".", ",")
+
 
 with st.sidebar:
     st.header("Einstellungen")
-    jahr = st.selectbox("Jahr der Börsenpreise", [2026, 2025])
-    modul3 = st.toggle("§ 14a Modul 3 (zeitvariables Netzentgelt)", value=True,
+    basis = st.radio("Haushaltslast für die Rechnung", [SFH28, H25], key="basis",
+                     help="Grundlage für Lastdiagramm, Hausanschluss und Haushaltskosten. Beide Profile haben rund 3.100 kWh/a.")
+    modul3 = st.toggle("§ 14a Modul 3 (zeitvariables Netzentgelt)", value=True, key="modul3",
                        help="Aus: fester Arbeitspreis 3,78 ct/kWh. An: NT 1,13 / ST 3,78 / HT 6,64 ct/kWh (RheinNetz 2026).")
     steuer27 = st.toggle("Stromsteuer 2027 (0,10 statt 2,05 ct/kWh)", value=False, key="steuer27",
                          help="Gesenkter Satz vom 01.01. bis 31.12.2027 (Haushaltsbegleitgesetz 2027). Alle übrigen "
                               "Preisbestandteile und der Festpreis-Tarif bleiben auf dem Stand 2026.")
-    festpreis = st.number_input("Festpreis-Tarif zum Vergleich (ct/kWh brutto)", 10.0, 80.0, 37.0, 0.5,
-                                help="Standard: BDEW-Strompreisanalyse 2026, Ø Haushaltsstrompreis 37,0 ct/kWh "
-                                     "(enthält den Grundpreis anteilig – der dynamische Preis hier nicht).")
+    festpreis = st.number_input("Festpreis-Tarif zum Vergleich (ct/kWh brutto)", 10.0, 80.0, 37.3, 0.1,
+                                help="Standard: BDEW-Strompreisanalyse 2026, Ø Haushaltsstrompreis 37,3 ct/kWh, "
+                                     "Grundpreis anteilig enthalten.")
+    aufschlag = st.number_input("Lieferantenaufschlag (ct/kWh netto)", 0.0, 20.0, 0.0, 0.1, key="aufschlag",
+                                help="Marge und Vertrieb des Lieferanten. Im Datenlogbuch gibt es dazu keinen Wert, "
+                                     "deshalb 0. Bitte aus einem echten Tarif eintragen.")
     st.subheader("Leistungsgrenze")
     grenze_an = st.checkbox("Hausanschluss begrenzen", value=True, key="grenze_an",
                             help="Haushalt + Geräte dürfen diese Leistung nicht überschreiten.")
@@ -108,27 +122,64 @@ with st.sidebar:
         st.caption(f"{g.energie_kwh:.2f} kWh, {g.dauer_h:.2f} h".replace(".", ","))
 
 # ---------------------------------------------------------------- Daten
-boerse = preise(jahr)
-TARIF = Tarif(stromsteuer=STROMSTEUER_2027) if steuer27 else Tarif()
+boerse = preise()
+TARIF = Tarif(lieferant_aufschlag=aufschlag, **({"stromsteuer": STROMSTEUER_2027} if steuer27 else {}))
 preis_df = endkundenpreis(boerse, TARIF, modul3)      # alle Preisbestandteile je Viertelstunde
 preis = preis_df["brutto"]
-# Restlast: H25 auf Haushaltsverbrauch minus Haushaltsgeräte skaliert (E-Auto ist nicht im H25)
-geraete_kwh = sum(g.energie_kwh * g.zyklen_pro_woche * 365 / 7 for g in geraete if g.im_h25)
-slp = lastprofil(jahr, VERBRAUCH_KWH - geraete_kwh)
+h25, sfh28 = h25_profil(), sfh28_profil()
+haushaltsgeraete = [g.name for g in geraete if g.im_h25]       # E-Auto ist in keinem Haushaltsprofil enthalten
+abzug_kwh = geraete_kwh(haushaltsgeraete)
+faktor = restfaktor(haushaltsgeraete)
+haushalt_kw = sfh28["kw"] if basis == SFH28 else h25["kw"]
+kurzname = "SFH28" if basis == SFH28 else "H25"
 
 # ---------------------------------------------------------------- Tagauswahl
-c1, c2 = st.columns(2)
-jz = c1.selectbox("Jahreszeit", ["Winter", "Frühling", "Sommer", "Herbst"], key="jz")
-tt = c2.selectbox("Tagtyp", list(TAGTYPEN), key="tt")
-voll = preis.notna().groupby(preis.index.date).all()           # nur Tage mit vollständigen Preisen
-maske = ((slp["jahreszeit"] == jz) & (slp["tagtyp"] == TAGTYPEN[tt])).to_numpy() \
-    & voll.reindex(preis.index.date).to_numpy()
-tage = sorted(set(slp.index[maske].date))
-if not tage:
-    st.warning("Für diese Auswahl gibt es keine Tage mit vollständigen Börsenpreisen.")
+tag = st.date_input("Tag im Jahr 2026", value=date(JAHR, 2, 10), min_value=date(JAHR, 1, 1),
+                    max_value=date(JAHR, 12, 31), format="DD.MM.YYYY", key="tag")
+quelltag = sfh28.loc[str(tag), "quelltag_2019"].iloc[0]
+st.caption(f"{WOCHENTAGE[tag.weekday()]} · Tagtyp: {TAGTYPEN[h25.loc[str(tag), 'tagtyp'].iloc[0]]} · "
+           f"SFH28: {sfh28.loc[str(tag), 'kw'].sum() / 4:.1f} kWh".replace(".", ",")
+           + f" (Lastprofil vom {quelltag:%d.%m.%Y}) · "
+           + f"H25: {h25.loc[str(tag), 'kw'].sum() / 4:.1f} kWh".replace(".", ","))
+
+
+def haushaltsdiagramm(name: str, last_kw: pd.Series, farbe: str, geplant: dict | None) -> go.Figure:
+    """Lastgang je Viertelstunde für Tag und Folgetag: unverändert und mit den Geräten wie geplant."""
+    anfang = pd.Timestamp(tag, tz=last_kw.index.tz)
+    y = last_kw[(last_kw.index >= anfang) & (last_kw.index < anfang + pd.DateOffset(days=2))]
+    x = y.index.tz_localize(None)
+    f = go.Figure()
+    f.add_scatter(x=x, y=y, name=f"{name} unverändert", line=dict(color=farbe, width=2, shape="hv"))
+    haushalt = [p for n, p in (geplant or {}).items() if n != "E-Auto"]
+    if haushalt:
+        f.add_scatter(x=x, y=y * faktor + sum(haushalt), name="Restlast + gemessene Geräte (geplant)",
+                      line=dict(color="#7b52ab", width=1.2, shape="hv"))
+    f.add_vline(x=pd.Timestamp(tag) + pd.Timedelta(days=1), line=dict(color="#999", dash="dot"))
+    f.update_layout(height=340, hovermode="x unified", legend=dict(orientation="h", y=-0.3),
+                    margin=dict(t=10, l=10, r=10, b=10))
+    f.update_traces(hovertemplate="%{y:.2f} kW")
+    f.update_xaxes(tickformat="%H:%M\n%d.%m.", title_text="Uhrzeit (Ortszeit, Tag und Folgetag)")
+    f.update_yaxes(title_text="Leistung in kW", rangemode="tozero")
+    return f
+
+
+def zeige_haushaltslast(geplant: dict | None = None) -> None:
+    st.subheader("Haushaltslast SFH28 im Jahr 2026")
+    st.caption("Annahme: 2019 gemessener Haushaltsstrom ohne Wärmepumpe und E-Auto, nach Wochentag und Feiertag "
+               "auf 2026 übertragen.")
+    st.plotly_chart(haushaltsdiagramm("SFH28", sfh28["kw"], "#1e7d8c", geplant), width="stretch", key="fig_sfh28")
+    with st.expander("Standardlastprofil H25 (BDEW)", expanded=False):
+        st.caption("Mittelwert vieler Haushalte, skaliert auf den Jahresverbrauch von SFH28 (3.099 kWh).")
+        st.plotly_chart(haushaltsdiagramm("H25", h25["kw"], "#4a5a70", geplant), width="stretch", key="fig_h25")
+
+
+mit_preis = preis.notna().groupby(preis.index.date).all()      # Tage mit vollständigen Börsenpreisen
+letzter_preistag = max(mit_preis.index[mit_preis])
+if not mit_preis[tag]:
+    st.info(f"Für diesen Tag enthält das Datenlogbuch keine Börsenpreise (vorhanden bis {letzter_preistag:%d.%m.%Y}). "
+            "Kosten und Optimierung sind deshalb nicht möglich, angezeigt wird nur die Haushaltslast.")
+    zeige_haushaltslast()
     st.stop()
-tag = st.select_slider("Datum", options=tage, value=tage[len(tage) // 2],
-                       format_func=lambda d: d.strftime("%a %d.%m.%Y"))
 
 deckel = None
 if dimm_an:
@@ -136,41 +187,66 @@ if dimm_an:
     i0 = preis.index.searchsorted(pd.Timestamp(tag, tz=preis.index.tz))
     i2 = preis.index.searchsorted(pd.Timestamp(tag, tz=preis.index.tz) + pd.DateOffset(days=2))
     deckel = dimm_profil(preis.index[i0:i2], beginn, dimm_h, mindestleistung_ems(1))
-erg = aw.tag_konkret(preis, slp["kw"], geraete, pd.Timestamp(tag), grenze_kw=grenze_kw, eauto_flexibel=eauto_flex,
-                     eauto_pmin_kw=pmin_ev, steuve_grenze_kw=deckel)
+erg = aw.tag_konkret(preis, haushalt_kw * faktor, geraete, pd.Timestamp(tag), grenze_kw=grenze_kw,
+                     eauto_flexibel=eauto_flex, eauto_pmin_kw=pmin_ev, steuve_grenze_kw=deckel)
 if erg.status == "Grenze unerfüllbar":
     st.error(f"Mit der Leistungsgrenze von {grenze_kw:.1f} kW gibt es keine zulässige Lösung "
              f"(Solver-Status: {erg.status}). Grenze erhöhen oder Zeitfenster verlängern. "
              "Angezeigt wird die Lösung ohne Grenze.")
 x = erg.index.tz_localize(None)
+bepreist = np.isfinite(erg.preis_ct)
+if not bepreist.all():
+    st.info("Für den Folgetag fehlen Börsenpreise im Datenlogbuch. Die Geräte werden nur in Stunden mit bekanntem Preis geplant.")
+if any((p[~bepreist] > 1e-6).any() for o in (False, True) for p in erg.lastgang_kw(o).values()):
+    st.warning("Ein Gerät läuft in Stunden ohne Börsenpreis. Die Kosten sind dadurch zu niedrig. Bitte früher starten.")
 
-# ---------------------------------------------------------------- Kennzahlen
+# ---------------------------------------------------------------- Tageskosten des ganzen Haushalts
 kosten_ref, kosten_opt = erg.kosten_ct(False), erg.kosten_ct(True)
 ref, opt = sum(kosten_ref.values()), sum(kosten_opt.values())
-kwh_geraete = sum(g.energie_kwh for g in erg.geraete)
-fest = kwh_geraete * festpreis
+energie = tagesenergie_kwh(erg, tag)
+kwh_tag = sum(energie.values())
+fix_ct = fixkosten_ct(modul3)
+vergleich = {"Festpreis": kosten_festpreis(erg, tag, festpreis)}
 if geraete:
-    st.markdown(f"**Kosten der ausgewählten Geräte** ({kwh_geraete:.2f} kWh)".replace(".", ","))
-    k = st.columns(4)
-    k[0].metric("Festpreis-Tarif", f"{fest / 100:.2f} €", help=f"{kwh_geraete:.2f} kWh × {festpreis:.1f} ct/kWh")
-    k[1].metric("Dynamisch, wie geplant", f"{ref / 100:.2f} €", f"{(ref - fest) / 100:+.2f} € ggü. Festpreis",
-                delta_color="inverse")
-    k[2].metric("Dynamisch, optimiert", f"{opt / 100:.2f} €", f"{(opt - fest) / 100:+.2f} € ggü. Festpreis",
-                delta_color="inverse")
-    k[3].metric("Ersparnis durch Verschieben", f"{(ref - opt) / 100:.2f} €",
-                f"{(ref - opt) / ref * 100:.0f} %" if ref > 0 else None)
-else:
-    st.info("Kein Gerät ausgewählt – angezeigt wird nur die Grundlast (H25 auf 3.500 kWh/a) mit dem Strompreis.")
-rest_kwh = float(erg.grundlast_kw.sum() * 0.25)
-rest_dyn = float((erg.grundlast_kw * erg.preis_ct).sum() * 0.25)
+    vergleich["Dynamisch, wie geplant"] = kosten_dynamisch(erg, tag, False, fix_ct)
+DYN = "Dynamisch, optimiert" if geraete else "Dynamisch"
+vergleich[DYN] = kosten_dynamisch(erg, tag, True, fix_ct)
+summe = {name: sum(k.values()) for name, k in vergleich.items()}
+k_fest, k_opt = summe["Festpreis"], summe[DYN]
+
+st.markdown(f"**Tageskosten des ganzen Haushalts** ({kwh_tag:.1f} kWh, davon {energie[HAUSHALT]:.1f} kWh "
+            .replace(".", ",") + f"{'Restlast' if geraete else 'Haushaltslast'} {kurzname})")
+k = st.columns(4 if geraete else 3)
+k[0].metric("Festpreis", euro(k_fest), help=f"{kwh_tag:.1f} kWh × {festpreis:.1f} ct/kWh".replace(".", ","))
 if geraete:
-    haushalt_text = (f"dynamisch wie geplant {(rest_dyn + ref) / 100:.2f} € · "
-                     f"dynamisch optimiert {(rest_dyn + opt) / 100:.2f} €")
-else:
-    haushalt_text = f"dynamisch {rest_dyn / 100:.2f} €"
-st.caption(f"Ganzer Haushalt, Tag + Folgetag ({rest_kwh + kwh_geraete:.1f} kWh): Festpreis "
-           f"{(rest_kwh + kwh_geraete) * festpreis / 100:.2f} € · {haushalt_text}. "
-           "Der Festpreis enthält den Grundpreis anteilig, der dynamische Preis nicht.")
+    k_ref = summe["Dynamisch, wie geplant"]
+    k[1].metric("Dynamisch, wie geplant", euro(k_ref), f"{euro(k_ref - k_fest, True)} ggü. Festpreis", delta_color="inverse",
+                delta_arrow="off")
+k[-2].metric(DYN, euro(k_opt), f"{euro(k_opt - k_fest, True)} ggü. Festpreis",
+             delta_color="inverse", delta_arrow="off")
+k[-1].metric("Ø Preis dynamisch" + (", optimiert" if geraete else ""), f"{k_opt / kwh_tag:.1f} ct/kWh".replace(".", ","),
+             f"Festpreis {festpreis:.1f} ct/kWh".replace(".", ","), delta_color="off", delta_arrow="off",
+             help="Tageskosten geteilt durch Tagesverbrauch, inklusive Fixkosten")
+
+# Ein Balken je Tarif, zusammengesetzt aus Haushaltslast, Geräten und Fixkosten
+balken = go.Figure()
+for teil in [HAUSHALT, *(g.name for g in geraete), FIXKOSTEN]:
+    werte = [v.get(teil, 0) for v in vergleich.values()]
+    balken.add_bar(y=list(vergleich), x=[w / 100 for w in werte], name=teil, orientation="h",
+                   marker_color={HAUSHALT: "#9aa5b1", FIXKOSTEN: "#5b6470"}.get(teil) or FARBEN[teil],
+                   text=[euro(w) if w else "" for w in werte], textposition="inside", insidetextanchor="middle",
+                   textangle=0, hovertemplate="%{x:.2f} €")
+for name, v in vergleich.items():
+    balken.add_annotation(y=name, x=sum(max(w, 0) for w in v.values()) / 100, text=f"<b>{euro(summe[name])}</b>",
+                          showarrow=False, xanchor="left", xshift=6)
+balken.add_vline(x=k_fest / 100, line=dict(color="#d1495b", dash="dash", width=2))
+balken.update_layout(barmode="relative", height=130 + 62 * len(vergleich), margin=dict(t=10, l=10, r=60, b=10),
+                     legend=dict(orientation="h", y=-0.3, traceorder="normal"), hovermode="y unified",
+                     uniformtext=dict(minsize=10, mode="hide"))
+balken.update_yaxes(autorange="reversed")
+balken.update_xaxes(title_text="Stromkosten des Tages in €, gestrichelt: Festpreis", rangemode="tozero")
+with st.expander("Kosten je Verbraucher und Tarif", expanded=False):
+    st.plotly_chart(balken, width="stretch", key="fig_tarife")
 
 # ---------------------------------------------------------------- Preisbestandteile
 tag_d = preis_df.loc[str(tag)]
@@ -189,7 +265,7 @@ with st.expander("Preisbestandteile (ct/kWh, netto)", expanded=False):
     ("KWKG-Umlage", f"{TARIF.kwkg_umlage:.3f}", "netztransparenz.de 2026"),
     ("Stromsteuer", f"{TARIF.stromsteuer:.3f}", "Haushaltsbegleitgesetz 2027" if steuer27 else "StromStG § 3"),
     ("Konzessionsabgabe (Ø)", f"{TARIF.konzessionsabgabe:.3f}", "BDEW 2026"),
-    ("Lieferantenaufschlag", f"{TARIF.lieferant_aufschlag:.2f} (Annahme, offen)", "–"),
+    ("Lieferantenaufschlag", f"{TARIF.lieferant_aufschlag:.2f} (Eingabe in der Seitenleiste)", "–"),
     ("Umsatzsteuer", f"{TARIF.mwst:.0%} auf die Summe", "UStG"),
     ("= Endpreis brutto", f"Ø {tag_d['brutto'].mean():.2f} · min {tag_d['brutto'].min():.2f} · "
                           f"max {tag_d['brutto'].max():.2f} (an diesem Tag)", ""),
@@ -197,12 +273,10 @@ with st.expander("Preisbestandteile (ct/kWh, netto)", expanded=False):
 
 # ---------------------------------------------------------------- Diagramm
 last_ref, last_opt = erg.lastgang_kw(False), erg.lastgang_kw(True)
-fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.07, row_heights=[0.36, 0.36, 0.28],
+fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.09, row_heights=[0.5, 0.5],
                     subplot_titles=("Strompreis je Viertelstunde: Bestandteile (Flächen) und Endpreis brutto (Linie)",
-                                    "Last: Restlast + Geräte optimiert (Flächen), wie geplant (gestrichelt)"
-                                    if geraete else "Grundlast: BDEW-Standardlastprofil H25 (3.500 kWh/a)",
-                                    "Haushalt ohne E-Auto: H25 unverändert vs. Restlast + gemessene Geräte (geplant)"
-                                    if geraete else "H25 unverändert"))
+                                    f"Last: Restlast {kurzname} + Geräte optimiert (Flächen), wie geplant (gestrichelt)"
+                                    if geraete else f"Haushaltslast {kurzname}"))
 tag_df = preis_df.loc[erg.index[0]:erg.index[-1]]
 BESTANDTEILE = [("boerse", "Börsenpreis", "#4c78a8"), ("netz", "Netzentgelt", "#f58518"),
                 ("umlagen", "Umlagen (§ 19, Offshore, KWKG)", "#54a24b"),
@@ -214,20 +288,14 @@ fig.add_scatter(x=x, y=erg.preis_ct, name="Endpreis brutto", line=dict(color="#1
                 legendgroup="preis", row=1, col=1)
 fig.add_scatter(x=x, y=[festpreis] * len(x), name=f"Festpreis-Tarif ({festpreis:.1f} ct/kWh)",
                 line=dict(color="#d1495b", dash="dash", width=2), legendgroup="preis", row=1, col=1)
-fig.add_scatter(x=x, y=erg.grundlast_kw, name="Restlast H25" if geraete else "Grundlast H25", stackgroup="l", fillcolor="#c9ced6",
+fig.add_scatter(x=x, y=erg.grundlast_kw, name=f"Restlast {kurzname}" if geraete else f"Haushaltslast {kurzname}", stackgroup="l", fillcolor="#c9ced6",
                 line=dict(width=0, shape="hv"), row=2, col=1)
 for name, p in last_opt.items():
     fig.add_scatter(x=x, y=p, name=name, stackgroup="l", fillcolor=FARBEN[name],
                     line=dict(width=0, shape="hv"), row=2, col=1)
-h25 = h25_original(jahr).loc[erg.index[0]:erg.index[-1]].to_numpy()
-haushalt_geplant = erg.grundlast_kw + sum(p for n, p in last_ref.items() if n != "E-Auto")
-fig.add_scatter(x=x, y=h25, name=f"H25 unverändert ({VERBRAUCH_KWH} kWh, Geräte als Mittelwert)",
-                line=dict(color="#4a5a70", width=2, shape="hv"), row=3, col=1)
-fig.add_scatter(x=x, y=haushalt_geplant, name="Restlast + gemessene Geräte (geplant)",
-                line=dict(color="#7b52ab", width=1.2, shape="hv"), row=3, col=1)
 fig.add_scatter(x=x, y=erg.grundlast_kw + sum(last_ref.values()), name="wie geplant",
                 line=dict(color="#222", dash="dash", width=1.5, shape="hv"), row=2, col=1)
-fig.add_vline(x=x[96], line=dict(color="#999", dash="dot"))
+fig.add_vline(x=pd.Timestamp(tag) + pd.Timedelta(days=1), line=dict(color="#999", dash="dot"))
 if grenze_kw is not None and geraete:
     fig.add_hline(y=grenze_kw, line=dict(color="#d1495b", width=1.5, dash="dashdot"), row=2, col=1,
                   annotation_text=f"Leistungsgrenze {grenze_kw:.1f} kW", annotation_position="top left")
@@ -242,15 +310,14 @@ fig.add_vline(x=bekannt, line=dict(color="#2a78d6", width=2))
 fig.add_annotation(x=bekannt, y=0.04, yref="y domain", yanchor="bottom", xanchor="left", showarrow=False,
                    text=" ab ca. 13:00 Preise für den Folgetag bekannt ", font=dict(color="#2a78d6", size=11),
                    bgcolor="rgba(255,255,255,0.85)")
-fig.update_layout(height=860, hovermode="x unified", legend=dict(orientation="h", y=-0.1),
+fig.update_layout(height=760, hovermode="x unified", legend=dict(orientation="h", y=-0.16),
                   margin=dict(t=40, l=10, r=10))
 fig.update_traces(hovertemplate="%{y:.2f}")
 fig.update_xaxes(tickformat="%H:%M\n%d.%m.")
-fig.update_xaxes(title_text="Uhrzeit (Ortszeit, Tag und Folgetag)", row=3, col=1)
+fig.update_xaxes(title_text="Uhrzeit (Ortszeit, Tag und Folgetag)", row=2, col=1)
 fig.update_yaxes(title_text="Preis in ct/kWh", row=1, col=1)
 fig.update_yaxes(title_text="Leistung in kW", row=2, col=1)
-fig.update_yaxes(title_text="Leistung in kW", row=3, col=1)
-st.plotly_chart(fig, width="stretch")
+st.plotly_chart(fig, width="stretch", key="fig_haupt")
 
 # ---------------------------------------------------------------- Tabelle
 def _zeitraum(p: "np.ndarray") -> str:
@@ -259,10 +326,13 @@ def _zeitraum(p: "np.ndarray") -> str:
         return "–"
     von, bis = erg.index[an[0]], erg.index[an[-1]] + pd.Timedelta(minutes=15)
     luecke = len(an) < an[-1] - an[0] + 1
-    return f"{von:%a %H:%M}–{bis:%H:%M}" + (" (mit Pausen)" if luecke else "")
+    return f"{WOCHENTAGE[von.weekday()][:2]} {von:%H:%M}–{bis:%H:%M}" + (" (mit Pausen)" if luecke else "")
 
 
 if geraete:
+    st.subheader("Beitrag der einzelnen Geräte")
+    st.markdown(f"Verschieben spart an diesem Tag **{euro(ref - opt)}**"
+                + (f" ({(ref - opt) / ref * 100:.0f} % der Gerätekosten)." if ref > 0 else "."))
     last_ref_t, last_opt_t = erg.lastgang_kw(False), erg.lastgang_kw(True)
     gesamt_ref = erg.grundlast_kw + sum(last_ref_t.values())
     gesamt_opt = erg.grundlast_kw + sum(last_opt_t.values())
@@ -279,17 +349,28 @@ if geraete:
         "Ersparnis (€)": f"{(kosten_ref[g.name] - kosten_opt[g.name]) / 100:.2f}",
     } for g in erg.geraete]), hide_index=True, width="stretch")
 
+zeige_haushaltslast(last_ref)
+
 with st.expander("So wird gerechnet"):
     st.markdown(f"""
 - **Strompreis** = (Börse + Lieferant + Netzentgelt + Umlagen + Stromsteuer + Konzessionsabgabe) × 1,19,
-  je Viertelstunde – Werte siehe Tabelle „Preisbestandteile“. Grundpreis und Messstellenbetrieb sind Fixkosten und fehlen.
-- **Haushalt:** BDEW-Standardlastprofil H25. Waschen und Spülen sind im H25 eigentlich enthalten, deshalb wird ihr
-  Jahresverbrauch herausgerechnet: {VERBRAUCH_KWH} − {geraete_kwh:.0f} = {VERBRAUCH_KWH - geraete_kwh:.0f} kWh/a.
-- **Festpreis-Tarif:** einheitlicher Preis je kWh zu jeder Uhrzeit (rote gestrichelte Linie). Standard 37,0 ct/kWh
-  = Ø Haushaltsstrompreis 2026 laut BDEW-Strompreisanalyse; darin ist der Grundpreis anteilig enthalten, im
-  dynamischen Preis hier nicht (Grundpreis, Messstellenbetrieb fehlen) – der Vergleich bevorzugt den dynamischen Tarif leicht.
-- **Unteres Diagramm:** das H25 unverändert auf {VERBRAUCH_KWH} kWh skaliert – so wie es der BDEW veröffentlicht,
-  mit den Geräten als glattem Mittelwert vieler Haushalte. Zum Vergleich mit Restlast + echten Geräteprofilen.
+  je Viertelstunde – Werte siehe Tabelle „Preisbestandteile“. Fixkosten kommen getrennt dazu.
+- **Tageskosten** = Haushaltslast von 0 bis 24 Uhr + an diesem Tag geplante Geräteläufe + Fixkosten je Tag. Die Energiemenge
+  ist in allen Tarifen gleich.
+- **Fixkosten dynamisch:** Netz-Grundpreis 150 €/a netto (RheinNetz 2026). Mit Modul 3 abzüglich 95,58 €/a netto, weil es Modul 3
+  nur zusammen mit der pauschalen Reduzierung nach Modul 1 gibt. Beides × 1,19 / 365. Grundpreis des Lieferanten und Smart Meter sind nicht enthalten.
+  Modul 1 und 3 setzen eine steuerbare Verbrauchseinrichtung voraus, z. B. die Wallbox.
+- **Daten:** Stand des Excel-Datenlogbuchs. Aktualisieren mit `python daten_aus_logbuch.py <Logbuch.xlsx>`.
+- **Haushalt SFH28 (Annahme):** gemessene Viertelstundenwerte 2019 (WPuQ), übertragen auf 2026. Jeder Tag bekommt
+  einen Tag aus 2019 mit gleichem Tagtyp, in der Regel mit gleichem Wochentag (Feiertage NRW).
+- **Haushalt H25:** BDEW-Standardlastprofil, skaliert auf den Verbrauch von SFH28 ({VERBRAUCH_KWH:.0f} kWh/a).
+- **Restlast:** Ausgewählte Haushaltsgeräte sind in beiden Profilen schon enthalten. Ihr Jahresverbrauch wird mit einem
+  Faktor aus jeder Viertelstunde herausgerechnet: 1 − {abzug_kwh:.0f} / {VERBRAUCH_KWH:.0f} = {faktor:.4f}. Waschen und Trocknen
+  zählen dabei nur einmal, auch wenn Waschmaschine und Waschtrockner gewählt sind.
+- **Festpreis-Tarif:** einheitlicher Preis je kWh zu jeder Uhrzeit (rote gestrichelte Linie). Standard 37,3 ct/kWh
+  = Ø Haushaltsstrompreis 2026 laut BDEW-Strompreisanalyse, Grundpreis anteilig enthalten. Das ist ein bundesweiter
+  Durchschnitt mit 9,24 ct/kWh Netzentgelt. Der dynamische Tarif rechnet mit RheinNetz (3,78 ct/kWh plus Grundpreis). Ein Teil
+  des Unterschieds kommt deshalb vom Netzgebiet und nicht vom dynamischen Tarif.
 - **Geräte:** gemessene Mittelprofile, DEDDIAG Haus 12 (Wenninger et al. 2021). **E-Auto:** VW ID.7 Pro,
   18,1 kWh/100 km inkl. Ladeverluste (ADAC), Akku 77 kWh netto, 11-kW-Wallbox; Ladeenergie = km × 0,181 kWh.
 - **Optimal (MILP):** Alle Geräte werden gemeinsam kostenminimal geplant (PuLP, Solver CBC), über Tag und Folgetag

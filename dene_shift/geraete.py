@@ -26,7 +26,7 @@ DT_H = 0.25  # Zeitschritt in Stunden
 class Geraet:
     name: str
     profil_kw: tuple[float, ...]       # mittlere Leistung je Viertelstunde
-    zyklen_pro_woche: float
+    nutzungen_pro_jahr: float
     standard_start: str = "18:00"
     flex_stunden: float = 24.0          # spätestens fertig nach Start + flex_stunden
     im_h25: bool = True                 # Energie im H25 enthalten (wird dort herausgerechnet)
@@ -56,9 +56,9 @@ class Geraet:
 # "Verbraeuche_Haushalt_AP3.xlsx", Blatt "Lastprofile". Energie: Waschen 0,48 kWh,
 # Trocknen 1,46 kWh, Waschen+Trocknen 1,94 kWh, Spülmaschine 0,88 kWh.
 DATEI_PROFILE = Path(__file__).resolve().parents[1] / "daten" / "geraeteprofile_deddiag_haus12.csv"
-NUTZUNGEN_PRO_WOCHE = 182.5 / 365 * 7          # "alle 2 Tage" = 182,5 Nutzungen/a
-SPUELEN_PRO_WOCHE = 5                          # gemessen: 238 Spülgänge in ca. 320 Tagen
-START_TAGSUEBER = "08:00"                      # häufigste gemessene Startstunde der Spülmaschine (DEDDIAG Haus 12)
+# Nutzungen pro Jahr und häufigste Startstunde: Daten-Logbuch, Blatt "Verbraucher_Startzeiten".
+# Die Starts aus ca. 320 Messtagen gelten als Jahreswert (Annahme der Gruppe).
+NUTZUNG = pd.read_csv(DATEI_PROFILE.with_name("geraete_nutzung.csv"), sep=";").set_index("geraet")
 FLEX_TAGSUEBER_H = 10.0                        # Waschtrockner: fertig bis 18:00 Uhr
 FLEX_SPUELEN_H = 23.0                          # Spülmaschine: fertig bis 07:00 Uhr am Folgetag
 
@@ -130,18 +130,20 @@ def eauto(km: float = EAUTO_KM_PRO_TAG, wallbox_kw: float = EAUTO_WALLBOX_KW,
     voll = int(energie // je_vs)
     rest = energie - voll * je_vs
     profil = (wallbox_kw,) * voll + ((rest / DT_H,) if rest > 1e-9 else ())
-    return Geraet("E-Auto", profil, zyklen_pro_woche=7.0, standard_start="18:00",
+    return Geraet("E-Auto", profil, nutzungen_pro_jahr=365, standard_start="18:00",
                   flex_stunden=13.0, im_h25=False, pmax_kw=wallbox_kw)
 
 
 def _standard_geraete() -> dict[str, Geraet]:
-    w = NUTZUNGEN_PRO_WOCHE
+    n, start = NUTZUNG["nutzungen_pro_jahr"], NUTZUNG["haeufigster_start"]
     return {
-        "Waschmaschine": Geraet("Waschmaschine", _gemessen("waschen_kw"), w, "09:00"),
-        "Wäschetrockner": Geraet("Wäschetrockner", _gemessen("trocknen_kw"), w, "13:00"),
-        "Waschtrockner": Geraet("Waschtrockner", _gemessen("waschen_trocknen_kw"), w, START_TAGSUEBER,
-                                FLEX_TAGSUEBER_H),
-        "Spülmaschine": Geraet("Spülmaschine", _gemessen("spuelen_kw"), SPUELEN_PRO_WOCHE, START_TAGSUEBER,
+        "Waschmaschine": Geraet("Waschmaschine", _gemessen("waschen_kw"), n["Waschmaschine"], start["Waschmaschine"]),
+        "Wäschetrockner": Geraet("Wäschetrockner", _gemessen("trocknen_kw"), n["Wäschetrockner"],
+                                 start["Wäschetrockner"]),
+        # Nicht jede Wäsche wird getrocknet: So viele vollständige Durchgänge (Waschen + Trocknen) gibt es pro Jahr.
+        "Waschtrockner": Geraet("Waschtrockner", _gemessen("waschen_trocknen_kw"), n["Wäschetrockner"],
+                                start["Waschmaschine"], FLEX_TAGSUEBER_H),
+        "Spülmaschine": Geraet("Spülmaschine", _gemessen("spuelen_kw"), n["Spülmaschine"], start["Spülmaschine"],
                                FLEX_SPUELEN_H),
         "E-Auto": eauto(),
     }

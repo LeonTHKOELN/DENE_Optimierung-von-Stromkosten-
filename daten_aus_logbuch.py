@@ -1,0 +1,109 @@
+"""Daten der App aus dem Excel-Datenlogbuch aktualisieren.
+
+Aufruf:  python daten_aus_logbuch.py "Pfad/zu/Daten-Logbuch_8.xlsx"
+
+Schreibt fünf CSV-Dateien in ``daten/``. Das Logbuch bleibt unverändert. Die Datei muss einmal in
+Excel gespeichert worden sein, damit die Ergebnisse der Formeln darin stehen.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+from dene_shift.slp import MONATE, jahresindex
+
+JAHR = 2026
+ZIEL = Path(__file__).resolve().parent / "daten"
+SFH28_SPALTEN = {
+    "Haushalt (W)": "haushalt_w",
+    "Haushalt ohne Geschirrspüler (W)": "ohne_geschirrspueler_w",
+    "Haushalt ohne Waschmaschine (W)": "ohne_waschmaschine_w",
+    "Haushalt ohne Waschtrockner (W)": "ohne_waschtrockner_w",
+    "Haushalt ohne alle drei Geräte (W)": "ohne_alle_drei_w",
+}
+
+
+def _pruefe(df: pd.DataFrame, blatt: str) -> None:
+    if df.isna().any().any():
+        raise SystemExit(f"Blatt {blatt}: leere Zellen. Logbuch in Excel öffnen, speichern und erneut versuchen.")
+
+
+def _iso(index: pd.DatetimeIndex) -> list[str]:
+    return [t.isoformat(timespec="minutes") for t in index]
+
+
+def sfh28(mappe: pd.ExcelFile) -> pd.DataFrame:
+    blatt = f"Verbrauch_SFH28_{JAHR}"
+    df = pd.read_excel(mappe, blatt, header=3, usecols="A:M")
+    zeit = pd.DatetimeIndex(pd.to_datetime(df["Zeit (UTC)"]).dt.round("s")).tz_localize("UTC").tz_convert("Europe/Berlin")
+    index = jahresindex(JAHR)
+    if len(zeit) != len(index) or (zeit != index).any():
+        raise SystemExit(f"Blatt {blatt}: Zeitstempel decken das Jahr {JAHR} nicht lückenlos ab.")
+    out = df[list(SFH28_SPALTEN)].rename(columns=SFH28_SPALTEN).astype(float).round(3)
+    _pruefe(out, blatt)
+    out.insert(0, "ortszeit", _iso(index))
+    out["quelltag_2019"] = pd.to_datetime(df["Quelltag 2019"]).dt.strftime("%Y-%m-%d")
+    return out
+
+
+def h25(mappe: pd.ExcelFile) -> pd.DataFrame:
+    """36 Tagesverläufe (Monat x Tagtyp) in kWh je Viertelstunde, skaliert auf den Jahresverbrauch."""
+    roh = pd.read_excel(mappe, "H25_skaliert", header=None)
+    z = int(roh.index[roh[0] == "Viertelstunde"][0])
+    monate, typen = roh.loc[z - 1, 1:36].ffill(), roh.loc[z, 1:36]
+    werte = roh.loc[z + 1:z + 96, 1:36].astype(float)
+    if set(monate) != set(MONATE):
+        raise SystemExit("Blatt H25_skaliert: Monatsnamen nicht gefunden.")
+    _pruefe(werte, "H25_skaliert")
+    werte.columns = pd.MultiIndex.from_arrays([list(monate), list(typen)], names=[None, "[kWh]"])
+    werte.index = pd.Index(list(roh.loc[z + 1:z + 96, 0]))
+    return werte
+
+
+def boersenpreise(mappe: pd.ExcelFile) -> pd.DataFrame:
+    """Das Blatt enthält Ortszeit ohne Zeitzone, lückenlos ab 01.01.: Zuordnung über die Reihenfolge."""
+    df = pd.read_excel(mappe, "Energy_Charts_Börsenstrompreis", header=None, skiprows=2, usecols="A:D")
+    index = jahresindex(JAHR)[:len(df)]
+    if (pd.DatetimeIndex(pd.to_datetime(df[0]).dt.round("s")) != index.tz_localize(None)).any():
+        raise SystemExit("Blatt Energy_Charts_Börsenstrompreis: Zeitreihe hat Lücken.")
+    df[0] = _iso(index)
+    kopf = pd.DataFrame([["Datum (MEZ)", "Nicht Erneuerbar", "Erneuerbar", "Day Ahead Auktion (DE-LU)"],
+                         ["", "Leistung (MW)", "Leistung (MW)", "Preis (EUR/MWh, EUR/tCO2)"]])
+    return pd.concat([kopf, df.astype(object)])
+
+
+def geraeteprofile(mappe: pd.ExcelFile) -> pd.DataFrame:
+    df = pd.read_excel(mappe, "Verbraucher_Lastprofile", header=None, skiprows=9, nrows=36, usecols="A:F")
+    df.columns = ["viertelstunde", "h_ab_start", "waschen_kw", "trocknen_kw", "waschen_trocknen_kw", "spuelen_kw"]
+    _pruefe(df, "Verbraucher_Lastprofile")
+    return df
+
+
+def nutzung(mappe: pd.ExcelFile) -> pd.DataFrame:
+    df = pd.read_excel(mappe, "Verbraucher_Startzeiten", header=None, skiprows=3, nrows=24, usecols="A:D")
+    _pruefe(df, "Verbraucher_Startzeiten")
+    return pd.DataFrame([{"geraet": name, "nutzungen_pro_jahr": int(df[spalte].sum()),
+                          "haeufigster_start": f"{int(df[spalte].astype(int).idxmax()):02d}:00"}
+                         for spalte, name in {1: "Waschmaschine", 2: "Wäschetrockner", 3: "Spülmaschine"}.items()])
+
+
+def main() -> None:
+    if len(sys.argv) != 2:
+        raise SystemExit(__doc__)
+    with pd.ExcelFile(sys.argv[1]) as mappe:
+        # erst alles lesen und prüfen, dann schreiben
+        d = {"sfh28_2026.csv": sfh28(mappe), "h25_skaliert.csv": h25(mappe),
+             f"energy_charts_DE-LU_{JAHR}.csv": boersenpreise(mappe),
+             "geraeteprofile_deddiag_haus12.csv": geraeteprofile(mappe), "geraete_nutzung.csv": nutzung(mappe)}
+    d["sfh28_2026.csv"].to_csv(ZIEL / "sfh28_2026.csv", sep=";", index=False)
+    d["h25_skaliert.csv"].to_csv(ZIEL / "h25_skaliert.csv")
+    d[f"energy_charts_DE-LU_{JAHR}.csv"].to_csv(ZIEL / f"energy_charts_DE-LU_{JAHR}.csv", index=False, header=False)
+    for name in ("geraeteprofile_deddiag_haus12.csv", "geraete_nutzung.csv"):
+        d[name].to_csv(ZIEL / name, sep=";", index=False)
+    print("Aktualisiert:", ", ".join(d))
+
+
+if __name__ == "__main__":
+    main()

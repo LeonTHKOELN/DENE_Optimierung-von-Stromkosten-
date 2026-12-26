@@ -92,13 +92,11 @@ def test_gemessene_profile_wie_excel():
     assert G["Waschtrockner"].dauer_slots == 12
 
 
-def test_eauto_wie_excel_und_restlast():
+def test_eauto_wie_excel():
     from dene_shift.geraete import STANDARD_GERAETE as G
     e = G["E-Auto"]
     assert e.energie_kwh == pytest.approx(5.61, abs=0.01) and not e.im_h25
     assert e.profil_kw == pytest.approx((11, 11, 0.44), abs=0.01)   # wie AP3-Excel
-    rest = 3500 - sum(G[n].energie_kwh * G[n].zyklen_pro_woche * 365 / 7 for n in ("Waschtrockner", "Spülmaschine"))
-    assert rest == pytest.approx(3500 - 1.942 * 182.5 - 0.8775 * 5 * 365 / 7, rel=1e-3)
 
 
 
@@ -206,3 +204,74 @@ def test_stromsteuer_2027():
     b = pd.Series([5.0, 8.0, 10.0, -2.0], index=idx)
     alt, neu = (endkundenpreis(b, t, True)["brutto"] for t in (Tarif(), Tarif(stromsteuer=STROMSTEUER_2027)))
     assert (alt - neu).to_numpy() == pytest.approx(1.95 * 1.19)      # überall gleich viel günstiger
+
+
+def test_sfh28_wie_logbuch():
+    from dene_shift.haushalt import VERBRAUCH_KWH, lade_sfh28, restfaktor
+    s = lade_sfh28()
+    assert len(s) == 35040 and s["kw"].sum() / 4 == pytest.approx(3114.8, abs=0.1)
+    # Die Restlast der App stimmt mit den Spalten im Logbuch überein
+    for geraete, spalte in {("Spülmaschine",): "ohne_geschirrspueler_w", ("Waschmaschine",): "ohne_waschmaschine_w",
+                            ("Waschtrockner",): "ohne_waschtrockner_w",
+                            ("Spülmaschine", "Waschtrockner"): "ohne_alle_drei_w",
+                            ("Spülmaschine", "Waschmaschine", "Waschtrockner"): "ohne_alle_drei_w"}.items():
+        assert (s["haushalt_w"] * restfaktor(geraete)).to_numpy() == pytest.approx(s[spalte].to_numpy(), abs=0.01)
+    assert restfaktor([]) == 1 and restfaktor(["E-Auto"]) == 1
+    assert VERBRAUCH_KWH == pytest.approx(3099.4, abs=0.1)
+
+
+def test_sfh28_tagtyp_passt():
+    """Jeder Tag 2026 (Feiertage NRW) hat einen Quelltag 2019 mit gleichem Tagtyp (Feiertage Niedersachsen)."""
+    from dene_shift.haushalt import lade_sfh28
+    q = lade_sfh28()["quelltag_2019"].groupby(lambda t: t.date()).first()
+    ft26, ft19 = feiertage(2026, "NW"), feiertage(2019, "NI")
+    assert len(q) == 365
+    assert all(tagtyp(tag, ft26) == tagtyp(quelle.date(), ft19) for tag, quelle in q.items())
+
+
+def test_h25_wie_logbuch():
+    """Ein Januar-Samstag entspricht der Tabelle im Blatt H25_skaliert (Logbuch-Summe 3.098 statt 3.099 kWh)."""
+    from dene_shift.slp import lade_h25
+    slp = jahresprofil(2026, 3099)
+    assert slp.loc["2026-01-10", "kwh"].to_numpy() == pytest.approx(lade_h25()[(1, "SA")], rel=1e-3)
+
+
+@pytest.mark.parametrize("tag", ["2026-01-01", "2026-03-29", "2026-10-25", "2026-12-21", "2026-12-22", "2026-12-23",
+                                 "2026-12-31"])
+def test_app_laeuft_fuer_jeden_tag(tag):
+    from datetime import date
+    from pathlib import Path
+    from streamlit.testing.v1 import AppTest
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=60).run()
+    app.date_input(key="tag").set_value(date.fromisoformat(tag)).run()
+    assert not app.exception and not app.error
+    assert bool(app.metric) == (tag <= "2026-12-22")           # Börsenpreise bis 22.12.2026
+
+
+def test_tageskosten_handrechnung():
+    from dene_shift.auswertung import TagesErgebnis
+    from dene_shift.tageskosten import FIXKOSTEN, HAUSHALT, fixkosten_ct, kosten_dynamisch, kosten_festpreis
+    idx = pd.date_range("2026-01-02", periods=192, freq="15min", tz="Europe/Berlin")
+    preis = np.where(np.arange(192) < 96, 20.0, 1000.0)          # Folgetag darf nicht in die Haushaltslast eingehen
+    erg = TagesErgebnis(idx, preis, np.full(192, 0.5), [], [])
+    assert kosten_dynamisch(erg, "2026-01-02", True, 40) == pytest.approx({HAUSHALT: 12 * 20, FIXKOSTEN: 40})
+    assert kosten_festpreis(erg, "2026-01-02", 37.3) == pytest.approx({HAUSHALT: 12 * 37.3})
+    assert fixkosten_ct(False) == pytest.approx(150 * 1.19 / 365 * 100)
+    assert fixkosten_ct(True) == pytest.approx((150 - 95.58) * 1.19 / 365 * 100)
+
+
+def test_app_tageskosten():
+    from pathlib import Path
+    from streamlit.testing.v1 import AppTest
+
+    def kosten(app):
+        assert not app.exception and len(app.metric) == 4
+        return [float(m.value.split()[0].replace(",", ".")) for m in app.metric]
+
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=60).run()
+    fest, geplant, optimiert, _ = kosten(app)                  # 10.02.2026 mit Modul 3
+    assert (fest, geplant, optimiert) == pytest.approx((5.93, 4.80, 4.00), abs=0.01)
+    app.toggle(key="modul3").set_value(False).run()            # festes Netzentgelt
+    assert kosten(app)[:3] == pytest.approx([5.93, 4.90, 4.49], abs=0.01)
+    app.number_input(key="aufschlag").set_value(2.0).run()     # 2 ct/kWh netto auf 15,9 kWh
+    assert kosten(app)[2] == pytest.approx(4.49 + 15.9 * 0.02 * 1.19, abs=0.02)

@@ -11,10 +11,10 @@ E-Auto;Ankunft;18:00;Uhrzeit;Literaturannahme;"Nationale Leitstelle Ladeinfrastr
 E-Auto;Abfahrt;07:00;Uhrzeit;Literaturannahme;Fraunhofer IEE 2024, Ladeprofile von elektrischen Fahrzeugen (NEP 2025), dort zitiert Ostermann 2023: Abfahrt im Mittel 7:00 Uhr, Ansteckdauer 13,5 h;https://www.netzentwicklungsplan.de/sites/default/files/2024-11/Endbericht_Ladeprofile_ekfz_NEP_20241120.pdf
 Spülmaschine;Energie je Spülgang (gemessenes Mittelprofil);0,88;kWh;Beleg;DEDDIAG Haus 12, Wenninger et al. 2021;https://doi.org/10.1038/s41597-021-00963-2
 Spülmaschine;Programmdauer (gemessenes Mittelprofil);1,75;h;Beleg;DEDDIAG Haus 12, Wenninger et al. 2021;https://doi.org/10.1038/s41597-021-00963-2
-Spülmaschine;Nutzung;5;1/Woche;Beleg;DEDDIAG Haus 12: 238 Spülgänge in ca. 320 Tagen;https://doi.org/10.1038/s41597-021-00963-2
+Spülmaschine;Nutzung;238;1/a;Modellannahme;DEDDIAG Haus 12: 238 Spülgänge in ca. 320 Tagen, als Jahreswert angenommen;https://doi.org/10.1038/s41597-021-00963-2
 Spülmaschine;Zeitfenster;08:00-07:00 (Folgetag);Uhrzeit;Modellannahme;"Start: häufigste gemessene Startstunde, DEDDIAG Haus 12; Ende: Annahme";https://doi.org/10.1038/s41597-021-00963-2
 Waschtrockner;Energie je Durchgang Waschen + Trocknen;1,94;kWh;Beleg;DEDDIAG Haus 12, gemessenes Mittelprofil;https://doi.org/10.1038/s41597-021-00963-2
-Waschtrockner;Nutzung;182,5;1/a;Modellannahme;"alle 2 Tage; gemessen ca. 230 Wasch- und 130 Trockengänge/a";https://doi.org/10.1038/s41597-021-00963-2
+Waschtrockner;Nutzung (Waschen / Trocknen);204 / 113;1/a;Modellannahme;DEDDIAG Haus 12: Starts in ca. 320 Tagen, als Jahreswert angenommen;https://doi.org/10.1038/s41597-021-00963-2
 Waschtrockner;Zeitfenster;08:00-18:00;Uhrzeit;Modellannahme;"Start: Waschmaschine startet am häufigsten 8-10 Uhr, DEDDIAG Haus 12; Ende: Annahme";https://doi.org/10.1038/s41597-021-00963-2
 Netz;Leistungsgrenze Hausanschluss;30;kW;Literaturannahme;"Netze BW: Standard-Stromanschluss für Wohngebäude mit 1-2 Wohneinheiten, Netzanschlusssicherung 3 x 50 A (30 kW); ergänzend § 11 Abs. 3 NAV (Baukostenzuschuss erst über 30 kW) und Preisblatt RheinNetz 2025";https://www.netze-bw.de/netzanschluss/strom
 Netz;§ 14a: Schwelle Netzanschlussleistung je SteuVE;> 4,2;kW;Beleg;BNetzA BK6-22-300, Anlage 1, Ziffer 2.4;https://services.vereinigte-stadtwerke.de/vsg/de/f/c/2/media_token/hlj2ffoft6

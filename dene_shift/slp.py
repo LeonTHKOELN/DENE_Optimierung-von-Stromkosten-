@@ -1,15 +1,14 @@
 """BDEW-Standardlastprofil H25 (Haushalt, 2025) in 15-Minuten-Auflösung.
 
-Datengrundlage: BDEW-Tabelle H25 (12 Monate x Tagtyp WT/SA/FT x 96 Viertelstunden,
-normiert auf 1.000.000 kWh/a). Die Datei ``daten/bdew_h25.csv`` stammt in dieser Form aus
-dem Paket demandlib (DLR, MIT-Lizenz), das die BDEW-Werte unverändert enthält.
+Datengrundlage: Daten-Logbuch, Blatt ``H25_skaliert`` (12 Monate x Tagtyp WT/SA/FT x 96
+Viertelstunden), exportiert nach ``daten/h25_skaliert.csv``. Die Dynamisierung ist dort mit dem
+mittleren Faktor je Monat schon enthalten.
 
 Vorgehen nach BDEW:
 1. Tagtyp je Kalendertag: WT (Mo–Fr), SA (Samstag), FT (Sonntag oder gesetzlicher Feiertag).
    24.12. und 31.12. werden – sofern kein Sonntag – wie Samstage behandelt (BDEW-Konvention).
 2. Viertelstundenwert aus Monat x Tagtyp.
-3. Dynamisierung mit dem Polynom 4. Grades über den Tag des Jahres (H25 ist dynamisch).
-4. Skalierung auf den gewünschten Jahresverbrauch.
+3. Skalierung auf den gewünschten Jahresverbrauch.
 """
 from __future__ import annotations
 
@@ -20,7 +19,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-DATEI_H25 = Path(__file__).resolve().parents[1] / "daten" / "bdew_h25.csv"
+DATEI_H25 = Path(__file__).resolve().parents[1] / "daten" / "h25_skaliert.csv"
 TZ = "Europe/Berlin"
 
 MONATE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August",
@@ -33,7 +32,7 @@ JAHRESZEIT = {12: "Winter", 1: "Winter", 2: "Winter", 3: "Frühling", 4: "Frühl
 
 @lru_cache(maxsize=4)
 def lade_h25(pfad: str | Path = DATEI_H25) -> dict[tuple[int, str], np.ndarray]:
-    """Liefert {(monat, tagtyp): 96 Werte in kWh je Viertelstunde bei 1 Mio. kWh/a}."""
+    """Liefert {(monat, tagtyp): 96 Werte in kWh je Viertelstunde}."""
     roh = pd.read_csv(pfad, header=[0, 1], index_col=0)
     if roh.shape[0] != 96:
         raise ValueError(f"H25-Tabelle hat {roh.shape[0]} statt 96 Zeilen")
@@ -55,11 +54,6 @@ def tagtyp(tag: date, feiertag_set: set[date]) -> str:
     if tag.weekday() == 5 or (tag.month == 12 and tag.day in (24, 31)):
         return "SA"
     return "WT"
-
-
-def dynamisierung(tag_des_jahres: np.ndarray) -> np.ndarray:
-    t = np.asarray(tag_des_jahres, dtype=float)
-    return -3.92e-10 * t**4 + 3.2e-7 * t**3 - 7.02e-5 * t**2 + 2.1e-3 * t + 1.24
 
 
 def jahresindex(jahr: int) -> pd.DatetimeIndex:
@@ -89,7 +83,6 @@ def jahresprofil(jahr: int, jahresverbrauch_kwh: float, bundesland: str = "NW") 
     for (m, ty), reihe in tabelle.items():
         maske = (monat == m) & (typen == ty)
         werte[maske] = reihe[slot[maske]]
-    werte *= dynamisierung(np.asarray(idx.dayofyear))
     kwh = werte / werte.sum() * jahresverbrauch_kwh
     return pd.DataFrame({
         "kwh": kwh,
