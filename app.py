@@ -78,9 +78,6 @@ with st.sidebar:
     festpreis = st.number_input("Festpreis-Tarif zum Vergleich (ct/kWh brutto)", 10.0, 80.0, 37.3, 0.1,
                                 help="Standard: BDEW-Strompreisanalyse 2026, Ø Haushaltsstrompreis 37,3 ct/kWh, "
                                      "Grundpreis anteilig enthalten.")
-    aufschlag = st.number_input("Lieferantenaufschlag (ct/kWh netto)", 0.0, 20.0, 0.0, 0.1, key="aufschlag",
-                                help="Marge und Vertrieb des Lieferanten. Im Datenlogbuch gibt es dazu keinen Wert, "
-                                     "deshalb 0. Bitte aus einem echten Tarif eintragen.")
     st.subheader("PV-Anlage")
     pv_an = st.toggle(f"PV-Anlage ({ANLAGE_KWP:.1f} kWp, Süd, 35°)".replace(".", ","), value=False, key="pv_an",
                       help="Solarstrom deckt zuerst den Verbrauch im Haus, der Überschuss wird eingespeist. Vergütung "
@@ -141,7 +138,7 @@ with st.sidebar:
 
 # ---------------------------------------------------------------- Daten
 boerse = preise()
-TARIF = Tarif(lieferant_aufschlag=aufschlag, **({"stromsteuer": STROMSTEUER_2027} if steuer27 else {}))
+TARIF = Tarif(**({"stromsteuer": STROMSTEUER_2027} if steuer27 else {}))
 preis_df = endkundenpreis(boerse, TARIF, modul3)      # alle Preisbestandteile je Viertelstunde
 preis = preis_df["brutto"]
 h25, sfh28 = h25_profil(), sfh28_profil()
@@ -277,7 +274,7 @@ with st.expander("Preisbestandteile (ct/kWh, netto)", expanded=False):
     ("KWKG-Umlage", f"{TARIF.kwkg_umlage:.3f}", "netztransparenz.de 2026"),
     ("Stromsteuer", f"{TARIF.stromsteuer:.3f}", "Haushaltsbegleitgesetz 2027" if steuer27 else "StromStG § 3"),
     ("Konzessionsabgabe (Ø)", f"{TARIF.konzessionsabgabe:.3f}", "BDEW 2026"),
-    ("Lieferantenaufschlag", f"{TARIF.lieferant_aufschlag:.2f} (Eingabe in der Seitenleiste)", "–"),
+    ("Lieferantenaufschlag", f"{TARIF.lieferant_aufschlag:.2f}", "Annahme"),
     ("Umsatzsteuer", f"{TARIF.mwst:.0%} auf die Summe", "UStG"),
     ("= Endpreis brutto", f"Ø {tag_d['brutto'].mean():.2f} · min {tag_d['brutto'].min():.2f} · "
                           f"max {tag_d['brutto'].max():.2f} (an diesem Tag)", ""),
@@ -290,7 +287,8 @@ fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.09, ro
                                     f"Last: Restlast {kurzname} + Geräte optimiert (Flächen), wie geplant (gestrichelt)"
                                     if geraete else f"Haushaltslast {kurzname}"))
 tag_df = preis_df.loc[erg.index[0]:erg.index[-1]]
-BESTANDTEILE = [("boerse", "Börsenpreis", "#4c78a8"), ("netz", "Netzentgelt", "#f58518"),
+BESTANDTEILE = [("boerse", "Börsenpreis", "#4c78a8"), ("lieferant", "Lieferantenaufschlag", "#e45756"),
+                ("netz", "Netzentgelt", "#f58518"),
                 ("umlagen", "Umlagen (§ 19, Offshore, KWKG)", "#54a24b"),
                 ("steuern_abgaben", "Stromsteuer + Konzessionsabgabe", "#b279a2"), ("mwst", "MwSt 19 %", "#bab0ac")]
 for spalte, label, farbe in BESTANDTEILE:

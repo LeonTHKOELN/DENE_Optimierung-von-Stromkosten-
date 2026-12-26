@@ -23,7 +23,7 @@ Später genügen `source .venv/bin/activate` und die letzte Zeile. Tests: `pytho
 ## Bedienung
 
 - **Seitenleiste:** Haushaltslast für die Rechnung (SFH28 oder H25), § 14a Modul 3, Stromsteuer 2027, Festpreis,
-  Lieferantenaufschlag, PV-Anlage, Leistungsgrenzen und Geräte mit geplantem Start und „fertig in max. h“ (Flexibilitätsfenster).
+  PV-Anlage, Leistungsgrenzen und Geräte mit geplantem Start und „fertig in max. h“ (Flexibilitätsfenster).
 - **Hauptseite:** Jeder Tag im Jahr 2026 ist wählbar. Darunter stehen:
   - Tageskosten des ganzen Haushalts: Festpreis, dynamisch wie geplant, dynamisch optimiert, Ø Preis;
     mit PV-Anlage zusätzlich der Festpreis ohne PV als Vergleich
@@ -88,7 +88,7 @@ In jeder Viertelstunde gilt die Energiebilanz **Haushalt + Geräte − PV = Netz
   Etappen laden.
 - Ein ausgewähltes Gerät läuft am gewählten Tag genau einmal. Tageswerte lassen sich nicht einfach auf das Jahr hochrechnen.
 - Waschmaschine und Wäschetrockner werden unabhängig voneinander geplant. Für die feste Reihenfolge den Waschtrockner wählen.
-- Der Lieferantenaufschlag steht auf 0, bis ein echter Wert eingetragen ist. Grundpreis des Lieferanten und
+- Der Lieferantenaufschlag ist eine Annahme: fest 2 ct/kWh netto (2,38 brutto), Konstante in `dene_shift/tarif.py`. Grundpreis des Lieferanten und
   Messstellenbetrieb fehlen. Der dynamische Tarif wirkt dadurch etwas zu günstig.
 - Der Festpreis enthält das bundesweite Netzentgelt (9,24 ct/kWh), der dynamische Tarif das günstigere von RheinNetz. Ein Teil
   des Unterschieds kommt deshalb vom Netzgebiet.
