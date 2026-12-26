@@ -107,6 +107,30 @@ def profil_hilfe(g: Geraet) -> str:
 
 with st.sidebar:
     st.header("Einstellungen")
+    with st.expander("Preise anpassen"):
+        festpreis = st.number_input("Festpreis-Tarif zum Vergleich (ct/kWh brutto)", 10.0, 80.0, 37.3, 0.1,
+                                    help="Standard: BDEW-Strompreisanalyse 2026, Ø Haushaltsstrompreis 37,3 ct/kWh, "
+                                         "Grundpreis anteilig enthalten.")
+        aufschlag = st.number_input("Lieferantenaufschlag (ct/kWh netto)", 0.0, 20.0, Tarif().lieferant_aufschlag, 0.1,
+                                    key="aufschlag", help="Marge und Vertrieb des Lieferanten. Annahme: 2 ct/kWh netto "
+                                                          "(2,38 brutto). Für einen echten Tarif hier anpassen.")
+        steuer27 = st.toggle("Stromsteuer 2027 (0,10 statt 2,05 ct/kWh)", value=False, key="steuer27",
+                             help="Gesenkter Satz vom 01.01. bis 31.12.2027 (Haushaltsbegleitgesetz 2027). Alle übrigen "
+                                  "Preisbestandteile und der Festpreis-Tarif bleiben auf dem Stand 2026.")
+    with st.expander("Haushalt und Netzanschluss"):
+        basis = st.radio("Haushaltslast für die Rechnung", [SFH28, H25], key="basis",
+                         help="Grundlage für Lastdiagramm, Hausanschluss und Haushaltskosten. Beide Profile haben rund 3.100 kWh/a.")
+        grenze_an = st.checkbox("Hausanschluss begrenzen", value=True, key="grenze_an",
+                                help="Haushalt + Geräte dürfen diese Leistung nicht überschreiten.")
+        grenze_kw = st.number_input("Grenze (kW)", 2.0, 50.0, HAUSANSCHLUSS_KW, 0.5, key="grenze") if grenze_an else None
+        dimm_an = st.checkbox("§ 14a-Dimmung simulieren", value=False, key="dimm_an",
+                              help="Der Netzbetreiber begrenzt vorübergehend nur die steuerbaren Verbrauchseinrichtungen "
+                                   "(hier: Wallbox) auf 4,2 kW. Waschen und Spülen laufen normal weiter (BNetzA BK6-22-300).")
+        if dimm_an:
+            d1, d2 = st.columns(2)
+            dimm_start = d1.time_input("Dimmung ab", time(18, 0), step=900, key="dimm_start")
+            dimm_h = d2.number_input("Dauer (h)", 0.25, 6.0, 2.0, 0.25, key="dimm_h",
+                                     help="Vorbeugend sind höchstens 2 h pro Tag erlaubt.")
     st.subheader("Tarif")
     modul3 = st.toggle("§ 14a Modul 3 (zeitvariables Netzentgelt)", value=True, key="modul3",
                        help="Aus: fester Arbeitspreis 3,78 ct/kWh. An: NT 1,13 / ST 3,78 / HT 6,64 ct/kWh (RheinNetz 2026).")
@@ -149,31 +173,6 @@ with st.sidebar:
             flex = c2.number_input("fertig in max. h", 0.0, 24.0, g.flex_stunden, 0.5, key=f"f_{name}")
         geraete.append(replace(g, standard_start=start.strftime("%H:%M"), flex_stunden=flex))
         st.caption(f"{g.energie_kwh:.2f} kWh, {g.dauer_h:.2f} h".replace(".", ","))
-    st.divider()          # selten geändert, deshalb eingeklappt
-    with st.expander("Preise anpassen"):
-        festpreis = st.number_input("Festpreis-Tarif zum Vergleich (ct/kWh brutto)", 10.0, 80.0, 37.3, 0.1,
-                                    help="Standard: BDEW-Strompreisanalyse 2026, Ø Haushaltsstrompreis 37,3 ct/kWh, "
-                                         "Grundpreis anteilig enthalten.")
-        aufschlag = st.number_input("Lieferantenaufschlag (ct/kWh netto)", 0.0, 20.0, Tarif().lieferant_aufschlag, 0.1,
-                                    key="aufschlag", help="Marge und Vertrieb des Lieferanten. Annahme: 2 ct/kWh netto "
-                                                          "(2,38 brutto). Für einen echten Tarif hier anpassen.")
-        steuer27 = st.toggle("Stromsteuer 2027 (0,10 statt 2,05 ct/kWh)", value=False, key="steuer27",
-                             help="Gesenkter Satz vom 01.01. bis 31.12.2027 (Haushaltsbegleitgesetz 2027). Alle übrigen "
-                                  "Preisbestandteile und der Festpreis-Tarif bleiben auf dem Stand 2026.")
-    with st.expander("Haushalt und Netzanschluss"):
-        basis = st.radio("Haushaltslast für die Rechnung", [SFH28, H25], key="basis",
-                         help="Grundlage für Lastdiagramm, Hausanschluss und Haushaltskosten. Beide Profile haben rund 3.100 kWh/a.")
-        grenze_an = st.checkbox("Hausanschluss begrenzen", value=True, key="grenze_an",
-                                help="Haushalt + Geräte dürfen diese Leistung nicht überschreiten.")
-        grenze_kw = st.number_input("Grenze (kW)", 2.0, 50.0, HAUSANSCHLUSS_KW, 0.5, key="grenze") if grenze_an else None
-        dimm_an = st.checkbox("§ 14a-Dimmung simulieren", value=False, key="dimm_an",
-                              help="Der Netzbetreiber begrenzt vorübergehend nur die steuerbaren Verbrauchseinrichtungen "
-                                   "(hier: Wallbox) auf 4,2 kW. Waschen und Spülen laufen normal weiter (BNetzA BK6-22-300).")
-        if dimm_an:
-            d1, d2 = st.columns(2)
-            dimm_start = d1.time_input("Dimmung ab", time(18, 0), step=900, key="dimm_start")
-            dimm_h = d2.number_input("Dauer (h)", 0.25, 6.0, 2.0, 0.25, key="dimm_h",
-                                     help="Vorbeugend sind höchstens 2 h pro Tag erlaubt.")
 
 # ---------------------------------------------------------------- Daten
 boerse = preise()
