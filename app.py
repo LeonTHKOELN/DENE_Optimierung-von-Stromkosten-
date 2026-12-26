@@ -141,7 +141,7 @@ with st.sidebar:
     eauto_flex, pmin_ev = False, 0.0
     geraete = []
     for name, g in STANDARD_GERAETE.items():
-        if not st.checkbox(name, value=name in ("Waschtrockner", "Spülmaschine", "E-Auto"), key=f"a_{name}",
+        if not st.checkbox(name, value=False, key=f"a_{name}",
                            help=profil_hilfe(eauto(st.session_state.get("km", EAUTO_KM_PRO_TAG)) if name == "E-Auto" else g)):
             continue
         if name == "E-Auto":

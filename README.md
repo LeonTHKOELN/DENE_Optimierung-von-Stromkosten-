@@ -86,7 +86,7 @@ In jeder Viertelstunde gilt die Energiebilanz **Haushalt + Geräte − PV = Netz
 - Preise im Fenster gelten als bekannt. Tatsächlich stehen die Preise des Folgetags erst gegen 13 Uhr fest.
 - Haushaltsgeräte laufen am Stück und werden nur nach hinten verschoben, nie vor den geplanten Start. Das E-Auto kann in
   Etappen laden.
-- Ein ausgewähltes Gerät läuft am gewählten Tag genau einmal. Tageswerte lassen sich nicht einfach auf das Jahr hochrechnen.
+- Beim Start ist kein Gerät ausgewählt. Ein ausgewähltes Gerät läuft am gewählten Tag genau einmal. Tageswerte lassen sich nicht einfach auf das Jahr hochrechnen.
 - Waschmaschine und Trockner werden unabhängig voneinander geplant. Für die feste Reihenfolge den Waschtrockner wählen.
 - Der Lieferantenaufschlag ist eine Annahme: 2 ct/kWh netto (2,38 brutto), in der Seitenleiste änderbar. Grundpreis des Lieferanten und
   Messstellenbetrieb fehlen. Der dynamische Tarif wirkt dadurch etwas zu günstig.

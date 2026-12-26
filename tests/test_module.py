@@ -236,13 +236,32 @@ def test_h25_wie_logbuch():
     assert slp.loc["2026-01-10", "kwh"].to_numpy() == pytest.approx(lade_h25()[(1, "SA")], rel=1e-3)
 
 
+def _app(geraete=()):
+    from pathlib import Path
+    from streamlit.testing.v1 import AppTest
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=60).run()
+    for name in geraete:
+        app.checkbox(key=f"a_{name}").set_value(True)
+    return app.run() if geraete else app
+
+
+def _app_mit_geraeten():
+    return _app(("Waschtrockner", "Spülmaschine", "E-Auto"))
+
+
+def test_app_startet_ohne_geraete():
+    app = _app()
+    assert not app.exception and not app.error and len(app.metric) == 3
+    assert not any(app.checkbox(key=f"a_{name}").value for name in STANDARD_GERAETE)
+    app.toggle(key="pv_an").set_value(True).run()
+    assert not app.exception and not app.error
+
+
 @pytest.mark.parametrize("tag", ["2026-01-01", "2026-03-29", "2026-10-25", "2026-12-21", "2026-12-22", "2026-12-23",
                                  "2026-12-31"])
 def test_app_laeuft_fuer_jeden_tag(tag):
     from datetime import date
-    from pathlib import Path
-    from streamlit.testing.v1 import AppTest
-    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=60).run()
+    app = _app_mit_geraeten()
     app.date_input(key="tag").set_value(date.fromisoformat(tag)).run()
     assert not app.exception and not app.error
     assert bool(app.metric) == (tag <= "2026-12-22")           # Börsenpreise bis 22.12.2026
@@ -261,14 +280,12 @@ def test_tageskosten_handrechnung():
 
 
 def test_app_tageskosten():
-    from pathlib import Path
-    from streamlit.testing.v1 import AppTest
 
     def kosten(app):
         assert not app.exception and len(app.metric) == 4
         return [float(m.value.split()[0].replace(",", ".")) for m in app.metric]
 
-    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=60).run()
+    app = _app_mit_geraeten()
     aufschlag = 15.9 * 0.02 * 1.19                              # 2 ct/kWh netto auf 15,9 kWh
     assert app.number_input(key="f_Waschtrockner").value == 24
     assert kosten(app)[2] == pytest.approx(3.90 + aufschlag, abs=0.01)      # Waschtrockner läuft Mi 02:15 statt Di 11:45
@@ -373,10 +390,8 @@ def test_pv_dimmung_begrenzt_nur_netzbezug():
 
 def test_app_mit_pv():
     from datetime import date, time
-    from pathlib import Path
-    from streamlit.testing.v1 import AppTest
     def zahl(m): return float(m.value.split()[0].replace(",", "."))
-    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=60).run()
+    app = _app_mit_geraeten()
     app.toggle(key="pv_an").set_value(True).run()
     for tag in (date(2026, 2, 10), date(2026, 5, 1), date(2026, 12, 22), date(2026, 12, 24)):
         app.date_input(key="tag").set_value(tag).run()
@@ -394,14 +409,12 @@ def test_app_mit_pv():
 
 
 def test_app_grenze_nur_bei_ueberschreitung():
-    from pathlib import Path
-    from streamlit.testing.v1 import AppTest
 
     def linie(app):
         assert not app.exception
         return any("Leistungsgrenze" in e.proto.spec for e in app.get("plotly_chart"))
 
-    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=60).run()
+    app = _app_mit_geraeten()
     assert not linie(app)                                      # 30 kW werden nie erreicht
     app.number_input(key="grenze").set_value(11.0).run()       # wie geplant: 11 kW Wallbox + Haushalt
     assert linie(app)
@@ -410,9 +423,7 @@ def test_app_grenze_nur_bei_ueberschreitung():
 
 
 def test_app_lastprofil_in_der_hilfe():
-    from pathlib import Path
-    from streamlit.testing.v1 import AppTest
-    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=60).run()
+    app = _app_mit_geraeten()
     for name in ("Trockner", "Waschmaschine", "Waschtrockner", "Spülmaschine", "E-Auto"):
         assert "data:image/svg+xml;base64," in app.checkbox(key=f"a_{name}").help
     app.slider(key="km").set_value(100).run()                  # E-Auto-Profil folgt der Strecke
