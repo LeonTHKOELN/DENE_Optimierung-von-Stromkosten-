@@ -22,7 +22,7 @@ Später genügen `source .venv/bin/activate` und die letzte Zeile. Tests: `pytho
 
 ## Bedienung
 
-- **Seitenleiste:** oben zwei eingeklappte Bereiche, darunter § 14a Modul 3, PV-Anlage und die steuerbaren Geräte mit
+- **Seitenleiste:** oben zwei eingeklappte Bereiche, darunter § 14a Modul 3, PV-Anlage, Batteriespeicher und die steuerbaren Geräte mit
   geplantem Start und „fertig in max. h“ (Flexibilitätsfenster).
   - „Preise anpassen“: Festpreis, Lieferantenaufschlag, Stromsteuer 2027
   - „Haushalt und Netzanschluss“: Haushaltslast (SFH28 oder H25), Hausanschluss, § 14a-Dimmung
@@ -82,7 +82,27 @@ In jeder Viertelstunde gilt die Energiebilanz **Haushalt + Geräte − PV = Netz
 - Das MILP verschiebt die Geräte und bestimmt so den Eigenverbrauch. Mit PV wird auch der Festpreis optimiert.
 - Nutzt ein Gerät nach Mitternacht PV-Strom des Folgetags, zählt das zum Tag des Geräts.
 - Die § 14a-Dimmung begrenzt nur den Netzbezug der Wallbox; PV-Überschuss nach der Haushaltslast kommt dazu.
-- Ein Batteriespeicher lässt sich in derselben Bilanz ergänzen (Laden, Entladen, Ladestand).
+
+### Batteriespeicher
+
+Energiebilanz je Viertelstunde: **Haushalt + Geräte + Laden − PV − Entladen = Netzbezug − Einspeisung**
+
+| Größe | Wert | Herkunft |
+|---|---|---|
+| Nutzbare Kapazität | 10 kWh, in der App 1 bis 30 kWh | Festlegung der Gruppe; Obergrenze nach Orth et al. 2022 (HTW Berlin): 1,5 kWh je kWp und je 1.000 kWh Verbrauch |
+| Leistung | 0,5 kW je kWh, also 5 kW | Daten-Logbuch, Batterie SFH28: 2,5 kW zu 5 kWh |
+| Wirkungsgrad | 90 % für Laden und Entladen zusammen | Annahme, Größenordnung aus HTW Berlin/aquu 2026, S. 17–20; Stute et al. 2024: 95 % |
+
+- **Wie geplant:** lädt nur PV-Überschuss und entlädt bei Bedarf, ohne auf den Preis zu achten.
+- **Optimiert:** Das MILP plant Laden und Entladen zusammen mit den Geräten. Laden aus dem Netz ist erlaubt (anders als bei Stute et al.
+  2024), außer während einer § 14a-Dimmung.
+- **Keine Einspeisung** aus dem Speicher, nie gleichzeitig laden und entladen.
+- Ladestand um 24 Uhr = Ladestand um 0 Uhr. Die Höhe wählt die Optimierung. Am Folgetag ruht der Speicher, ein E-Auto kann er also nur
+  bis Mitternacht versorgen.
+- Ohne PV bleibt er beim Festpreis aus, weil er dort nur Verluste hätte.
+- Nicht enthalten: Anschaffung, Alterung, Selbstentladung, Standby-Verbrauch.
+- Mit PV oder Speicher endet die Suche nach 5 s mit der besten gefundenen Lösung. Das betrifft nur wenige Tage.
+- Werte in `daten/speicher_parameter.csv`. Sie kommen noch nicht automatisch aus dem Excel-Logbuch.
 
 ### Grenzen des Modells
 
@@ -99,7 +119,7 @@ In jeder Viertelstunde gilt die Energiebilanz **Haushalt + Geräte − PV = Netz
 - Modul 1 und 3 setzen eine steuerbare Verbrauchseinrichtung voraus (Wallbox). Für Waschen und Spülen gilt Modul 3 nur bei
   gemeinsamem Zähler mit der Wallbox.
 - Der PV-Ertrag gilt als bekannt, real gäbe es nur eine Vorhersage. Anschaffungskosten der PV-Anlage sind nicht enthalten.
-- Batteriespeicher und Wärmepumpe sind noch nicht enthalten.
+- Wärmepumpe und Heizstab sind noch nicht enthalten.
 
 ## Dateien
 
@@ -110,6 +130,7 @@ In jeder Viertelstunde gilt die Energiebilanz **Haushalt + Geräte − PV = Netz
 - `dene_shift/geraete.py` – Geräteprofile, Nutzungen und günstigster Start
 - `dene_shift/preise.py` – Energy-Charts-CSV einlesen
 - `dene_shift/pv.py` – PV-Leistung, Einspeisevergütung und Abregelung
+- `dene_shift/speicher.py` – Batteriespeicher: Parameter, Ladestand, Betrieb ohne Preissteuerung
 - `dene_shift/tarif.py` – dynamischer Preis und Modul-3-Zeitfenster
 - `dene_shift/netz.py` – Hausanschluss, Mindestleistung und Dimmung nach § 14a
 - `dene_shift/optimierung.py` – MILP für alle Geräte gemeinsam (Leistungsgrenzen, E-Auto)

@@ -16,6 +16,7 @@ import pandas as pd
 from .geraete import DT_H, Geraet, Verschiebung, bester_start, laden_sofort, lastgang, zeit_zu_slot
 from .optimierung import Fenster, optimiere
 from .pv import abregeln
+from .speicher import Fahrplan, Speicher, eigenverbrauch
 
 SLOTS_TAG = 96
 BEKANNT_AB_STUNDE = 13
@@ -45,6 +46,20 @@ class TagesErgebnis:
     pv_kw: np.ndarray | None = None                    # mögliche PV-Leistung, nur mit PV-Anlage gesetzt
     pv_opt_kw: np.ndarray | None = None                # nach Abregelung bei negativem Endpreis
     verguetung_ct: np.ndarray | None = None
+    speicher_ref: Fahrplan | None = None               # Betrieb ohne Preissteuerung, nur mit Batteriespeicher gesetzt
+    speicher_opt: Fahrplan | None = None
+
+    def speicher(self, optimiert: bool) -> Fahrplan | None:
+        return self.speicher_opt if optimiert else self.speicher_ref
+
+    def netz_kw(self, optimiert: bool) -> tuple[np.ndarray, np.ndarray]:
+        """Netzbezug und Einspeisung in kW je Viertelstunde, nach PV-Eigenverbrauch und Speicher."""
+        saldo = self.grundlast_kw + sum(self.lastgang_kw(optimiert).values())
+        if self.pv_kw is not None:
+            saldo = saldo - self.pv(optimiert)
+        if (plan := self.speicher(optimiert)) is not None:
+            saldo = saldo + plan.laden_kw - plan.entladen_kw
+        return np.maximum(saldo, 0), np.maximum(-saldo, 0)
 
     def pv(self, optimiert: bool) -> np.ndarray:
         """Genutzte PV-Leistung. Abgeregelt wird nur im optimierten Betrieb, sonst fehlt die Steuerung."""
@@ -68,7 +83,8 @@ def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet
                 tag: pd.Timestamp, day_ahead_realistisch: bool = False,
                 grenze_kw: float | None = None, eauto_flexibel: bool = False,
                 eauto_pmin_kw: float = 0.0, steuve_grenze_kw: np.ndarray | None = None,
-                pv_kw: pd.Series | None = None, verguetung_ct: pd.Series | None = None) -> TagesErgebnis:
+                pv_kw: pd.Series | None = None, verguetung_ct: pd.Series | None = None,
+                speicher: Speicher | None = None) -> TagesErgebnis:
     """Analyse für einen Kalendertag mit echten Preisen von Tag D und D+1.
 
     Optimiert wird immer mit dem gemeinsamen MILP (``optimierung.py``). Ist die Leistungsgrenze
@@ -109,17 +125,22 @@ def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet
         fenster.append(Fenster(s, ende))
     erg = TagesErgebnis(idx[i0:i2], preis, last, versch, geraete, verfahren="MILP",
                          ref_eauto_kw=ref_eauto, pv_kw=pv, pv_opt_kw=pv_opt, verguetung_ct=verg)
-    if not geraete:
+    if speicher is not None:
+        erg.speicher_ref = eigenverbrauch(speicher, last + sum(erg.lastgang_kw(False).values()),
+                                          pv if pv is not None else np.zeros(len(last)), i1 - i0)
+        erg.speicher_opt = erg.speicher_ref             # gilt weiter, falls die Optimierung scheitert
+    if not geraete and speicher is None:
         return erg
     opt = optimiere(preis, geraete, fenster, last, grenze_kw, eauto_flexibel,
                     eauto_pmin_kw=eauto_pmin_kw, steuve_grenze_kw=deckel_opt,
-                    pv_kw=pv_opt, verguetung_ct=verg)
+                    pv_kw=pv_opt, verguetung_ct=verg, speicher=speicher, n_tag=i1 - i0)
     erg.status = opt.status
     if opt.status != "Optimal" and grenze_kw is not None:
         opt = optimiere(preis, geraete, fenster, last, None, eauto_flexibel,
                         eauto_pmin_kw=eauto_pmin_kw, steuve_grenze_kw=deckel_opt,
-                    pv_kw=pv_opt, verguetung_ct=verg)   # Rückfall ohne Grenze
+                        pv_kw=pv_opt, verguetung_ct=verg, speicher=speicher, n_tag=i1 - i0)   # Rückfall ohne Grenze
         erg.status = "Grenze unerfüllbar"
     if opt.status == "Optimal":
         erg.opt_last_kw = opt.last_kw
+        erg.speicher_opt = opt.speicher
     return erg

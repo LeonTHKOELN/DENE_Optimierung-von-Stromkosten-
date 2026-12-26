@@ -403,8 +403,8 @@ def test_app_mit_pv():
     assert zahl(app.metric[2]) <= zahl(app.metric[1]) + 0.01 and zahl(app.metric[4]) <= zahl(app.metric[3]) + 0.01
     abend = zahl(app.metric[4])
     app.time_input(key="s_E-Auto").set_value(time(12, 0)).run()    # Auto steht ab mittags zu Hause
-    assert not app.exception and len(app.metric) == 9 and zahl(app.metric[4]) <= abend + 0.01
-    ertrag, eigen, verguetet, ohne = (zahl(m) for m in app.metric[5:])
+    assert not app.exception and len(app.metric) == 10 and zahl(app.metric[4]) <= abend + 0.01
+    ertrag, eigen, verguetet, ohne = (zahl(m) for m in app.metric[6:])
     ohne_pv = zahl(app.metric[0])                               # muss dem Festpreis bei ausgeschalteter PV entsprechen
     app.toggle(key="pv_an").set_value(False).run()
     assert app.metric[0].label == "Festpreis" and zahl(app.metric[0]) == ohne_pv
@@ -438,3 +438,83 @@ def test_app_dimmung_wird_angezeigt():
     assert not app.info
     app.checkbox(key="dimm_an").set_value(True).run()
     assert not app.exception and "ab 18:00 Uhr für 2 h" in app.info[0].value
+
+
+# ------------------------------------------------------------------ Batteriespeicher
+def _sp_fall(preis, last, pv=None, sp=None):
+    from dene_shift.optimierung import optimiere
+    n = len(preis)
+    pv = np.zeros(n) if pv is None else np.array(pv, float)
+    return optimiere(np.array(preis, float), [], [], np.array(last, float), None, pv_kw=pv,
+                     verguetung_ct=np.full(n, 7.7), speicher=sp, n_tag=n).speicher
+
+
+def test_speicher_netzladen_handrechnung():
+    """Laden zu 10 ct, Entladen zu 30 ct. 0,5 kWh Bedarf brauchen bei 80 % Wirkungsgrad 0,625 kWh Netzstrom."""
+    from dene_shift.speicher import Speicher
+    plan = _sp_fall([10, 30], [0, 2], sp=Speicher(10, 5, 0.8))
+    assert plan.laden_kw == pytest.approx([2.5, 0]) and plan.entladen_kw == pytest.approx([0, 2])
+    # Preisabstand kleiner als die Verluste: 25 / 0,8 = 31,25 > 30, der Speicher bleibt aus
+    plan = _sp_fall([25, 30], [0, 2], sp=Speicher(10, 5, 0.8))
+    assert plan.laden_kw.sum() == pytest.approx(0, abs=1e-6)
+
+
+def test_speicher_speist_nicht_ein():
+    """Netzstrom für 1 ct laden und für 7,7 ct verkaufen würde sich lohnen, ist aber ausgeschlossen."""
+    from dene_shift.speicher import Speicher
+    plan = _sp_fall([1, 1, 1], [0, 0, 0], pv=[0, 1, 0], sp=Speicher(10, 5, 0.9))
+    assert plan.entladen_kw.sum() == pytest.approx(0, abs=1e-6)
+
+
+def test_speicher_eigenverbrauch_handrechnung():
+    from dene_shift.speicher import Speicher, eigenverbrauch
+    plan = eigenverbrauch(Speicher(10, 5, 1.0), np.array([0, 4, 4.0]), np.array([6, 0, 0.0]), 3)
+    assert plan.laden_kw == pytest.approx([5, 0, 0])                        # höchstens 5 kW, 1 kW wird eingespeist
+    assert plan.entladen_kw == pytest.approx([0, 4, 1])
+
+
+@pytest.mark.parametrize("tag", ["2026-02-10", "2026-03-29", "2026-08-12", "2026-10-25", "2026-12-03"])
+@pytest.mark.parametrize("mit_pv", [True, False])
+def test_speicher_bilanz_am_ganzen_tag(tag, mit_pv):
+    from dene_shift.auswertung import tag_konkret
+    from dene_shift.haushalt import lade_sfh28
+    from dene_shift.preise import lade_mitgeliefert
+    from dene_shift.pv import einspeiseverguetung, pv_leistung
+    from dene_shift.speicher import Speicher
+    from dene_shift.tageskosten import kosten_dynamisch
+    boerse = lade_mitgeliefert(2026)[0]
+    pv = dict(pv_kw=pv_leistung(), verguetung_ct=einspeiseverguetung(boerse)) if mit_pv else {}
+    t, sp = pd.Timestamp(tag), Speicher()
+
+    def rechne(speicher):
+        return tag_konkret(endkundenpreis(boerse, Tarif(), True)["brutto"], lade_sfh28()["kw"], [], t, grenze_kw=30,
+                           speicher=speicher, **pv)
+    erg = rechne(sp)
+    heute = np.asarray(erg.index.date == t.date())
+    for opt in (False, True):
+        plan, (bezug, einspeisung) = erg.speicher(opt), erg.netz_kw(opt)
+        assert plan.ladestand_kwh[0] == pytest.approx(plan.ladestand_kwh[-1], abs=1e-5)
+        assert plan.ladestand_kwh.min() >= -1e-6 and plan.ladestand_kwh.max() <= sp.kapazitaet_kwh + 1e-6
+        assert plan.laden_kw.sum() * sp.wirkungsgrad == pytest.approx(plan.entladen_kw.sum(), abs=1e-3)
+        assert np.minimum(plan.laden_kw, plan.entladen_kw).max() < 1e-4         # nie beides zugleich
+        assert np.minimum(einspeisung, plan.entladen_kw).max() < 1e-4           # kein Speicherstrom ins Netz
+        direkt = (erg.preis_ct * bezug - (erg.verguetung_ct * einspeisung if mit_pv else 0))[heute].sum() / 4
+        assert sum(kosten_dynamisch(erg, t, opt, 0).values()) == pytest.approx(direkt, abs=0.01)
+    kosten = [sum(kosten_dynamisch(e, t, o, 0).values()) for e, o in ((erg, True), (erg, False), (rechne(None), True))]
+    assert kosten[0] <= min(kosten[1:]) + 0.02
+    null = rechne(Speicher(0, 0))                                               # 0 kWh = kein Speicher
+    assert sum(kosten_dynamisch(null, t, True, 0).values()) == pytest.approx(kosten[2], abs=0.02)
+
+
+def test_app_mit_speicher():
+    app = _app()
+    fest = app.metric[0].value
+    app.toggle(key="speicher_an").set_value(True).run()
+    assert not app.exception and app.metric[0].label == "Festpreis" and app.metric[0].value == fest
+    assert app.metric[2].label == "Dynamisch mit Speicher, optimiert"
+    app.toggle(key="pv_an").set_value(True).run()
+    assert not app.exception and app.metric[4].label == "Dynamisch mit PV + Speicher, optimiert"
+    app.number_input(key="speicher_kwh").set_value(5.0).run()
+    app.checkbox(key="a_E-Auto").set_value(True).run()
+    app.checkbox(key="dimm_an").set_value(True).run()
+    assert not app.exception and not app.error

@@ -8,6 +8,9 @@ Mit PV-Anlage werden Haushalt und Geräte zuerst voll zum Strompreis gerechnet. 
 verbrauchte PV-Strom (vermiedener Netzbezug) und der Einspeiseerlös als eigene Posten ab. Nutzt ein Gerät
 nach Mitternacht PV-Strom des Folgetags, zählen der vermiedene Bezug und der entgangene Erlös zum Tag des Geräts.
 
+Mit Batteriespeicher kommt ein Posten dazu: Netzstrom zum Laden minus vermiedener Netzbezug beim Entladen. Lädt der
+Speicher PV-Überschuss, sinkt dafür der Einspeiseerlös.
+
 Konvention: Kosten in ct brutto.
 """
 from __future__ import annotations
@@ -23,7 +26,7 @@ NETZ_GRUNDPREIS_EUR_A = 150.0
 MODUL1_EUR_A = 95.58               # pauschale Reduzierung; Modul 3 gibt es nur zusammen mit Modul 1
 MWST = 0.19
 HAUSHALT, FIXKOSTEN = "Haushaltslast", "Fixkosten"
-PV_EIGEN, PV_ERLOES = "PV-Eigenverbrauch", "PV-Einspeisung"
+PV_EIGEN, PV_ERLOES, SPEICHER = "PV-Eigenverbrauch", "PV-Einspeisung", "Speicher"
 
 
 def fixkosten_ct(modul3: bool) -> float:
@@ -40,8 +43,26 @@ def tagesenergie_kwh(erg: TagesErgebnis, tag: pd.Timestamp) -> dict[str, float]:
     return energie | {g.name: g.energie_kwh for g in erg.geraete}
 
 
+def speicher_aus_pv_kw(erg: TagesErgebnis, optimiert: bool) -> np.ndarray:
+    """Anteil des Ladens, den der PV-Überschuss deckt. Der Rest kommt aus dem Netz."""
+    plan = erg.speicher(optimiert)
+    if plan is None or erg.pv_kw is None:
+        return np.zeros(len(erg.grundlast_kw))
+    ueberschuss = np.maximum(erg.pv(optimiert) - erg.grundlast_kw - sum(erg.lastgang_kw(optimiert).values()), 0)
+    return np.minimum(plan.laden_kw, ueberschuss)
+
+
+def _speicher_posten(erg: TagesErgebnis, optimiert: bool, preis_ct: np.ndarray | float) -> dict[str, float]:
+    plan = erg.speicher(optimiert)
+    if plan is None:
+        return {}
+    netzladen = plan.laden_kw - speicher_aus_pv_kw(erg, optimiert)
+    return {SPEICHER: float(np.nansum(preis_ct * (netzladen - plan.entladen_kw)) * DT_H)}
+
+
 def pv_bilanz_kw(erg: TagesErgebnis, tag: pd.Timestamp, optimiert: bool) -> tuple[np.ndarray, np.ndarray]:
-    """Eigenverbrauch und Einspeisung in kW, die zum Tag zählen. PV-Strom deckt zuerst den Verbrauch im Haus.
+    """Direkter Eigenverbrauch und Einspeisung in kW, die zum Tag zählen. PV-Strom deckt zuerst den Verbrauch im
+    Haus, dann lädt er den Speicher.
 
     Am Folgetag zählt nur die Änderung durch Geräteläufe: mehr Eigenverbrauch, weniger Einspeisung.
     """
@@ -49,7 +70,7 @@ def pv_bilanz_kw(erg: TagesErgebnis, tag: pd.Timestamp, optimiert: bool) -> tupl
     last = erg.grundlast_kw + sum(erg.lastgang_kw(optimiert).values())
     eigen, eigen_ohne = np.minimum(last, pv), np.minimum(erg.grundlast_kw, pv)
     heute = _ist_tag(erg, tag)
-    return np.where(heute, eigen, eigen - eigen_ohne), np.where(heute, pv - eigen, eigen_ohne - eigen)
+    return np.where(heute, eigen, eigen - eigen_ohne), np.where(heute, pv - eigen - speicher_aus_pv_kw(erg, optimiert), eigen_ohne - eigen)
 
 
 def _pv_posten(erg: TagesErgebnis, tag: pd.Timestamp, optimiert: bool, preis_ct: np.ndarray | float) -> dict[str, float]:
@@ -63,13 +84,14 @@ def _pv_posten(erg: TagesErgebnis, tag: pd.Timestamp, optimiert: bool, preis_ct:
 def kosten_festpreis(erg: TagesErgebnis, tag: pd.Timestamp, festpreis_ct: float, optimiert: bool = False) -> dict[str, float]:
     """Im Festpreis ist der Grundpreis anteilig enthalten, deshalb keine eigenen Fixkosten."""
     return ({name: kwh * festpreis_ct for name, kwh in tagesenergie_kwh(erg, tag).items()}
-            | _pv_posten(erg, tag, optimiert, festpreis_ct))
+            | _pv_posten(erg, tag, optimiert, festpreis_ct) | _speicher_posten(erg, optimiert, festpreis_ct))
 
 
 def kosten_dynamisch(erg: TagesErgebnis, tag: pd.Timestamp, optimiert: bool, fix_ct: float) -> dict[str, float]:
     heute = _ist_tag(erg, tag)
     haushalt = float((erg.grundlast_kw * erg.preis_ct)[heute].sum() * DT_H)
     return ({HAUSHALT: haushalt} | erg.kosten_ct(optimiert) | _pv_posten(erg, tag, optimiert, erg.preis_ct)
+            | _speicher_posten(erg, optimiert, erg.preis_ct)
             | {FIXKOSTEN: fix_ct})
 
 

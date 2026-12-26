@@ -23,8 +23,9 @@ from dene_shift.netz import HAUSANSCHLUSS_KW, dimm_profil, mindestleistung_ems
 from dene_shift.preise import lade_mitgeliefert
 from dene_shift.pv import ANLAGE_KWP, VERGUETUNG_CT, WECHSELRICHTER_KW, WIRKUNGSGRAD, einspeiseverguetung, pv_leistung
 from dene_shift.slp import jahresprofil
-from dene_shift.tageskosten import (FIXKOSTEN, HAUSHALT, PV_EIGEN, PV_ERLOES, fixkosten_ct, geraete_mit_pv,
-                                    kosten_dynamisch, kosten_festpreis, tagesenergie_kwh)
+from dene_shift.speicher import C_RATE, KAPAZITAET_KWH, WIRKUNGSGRAD_GESAMT, Speicher
+from dene_shift.tageskosten import (FIXKOSTEN, HAUSHALT, PV_EIGEN, PV_ERLOES, SPEICHER, fixkosten_ct, geraete_mit_pv,
+                                    kosten_dynamisch, kosten_festpreis, speicher_aus_pv_kw, tagesenergie_kwh)
 from dene_shift.tarif import STROMSTEUER_2027, Tarif, endkundenpreis
 
 st.set_page_config(page_title="DENE – Stromkostenoptimierung", layout="wide")
@@ -34,6 +35,7 @@ FARBEN = {"Waschmaschine": "#2a78d6", "Trockner": "#e07b39", "Waschtrockner": "#
 TAGTYPEN = {"WT": "Werktag", "SA": "Samstag", "FT": "Sonn-/Feiertag"}
 WOCHENTAGE = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 PV_FARBE = "#c2410c"
+SPEICHER_FARBE = "#0891b2"
 SFH28, H25 = "SFH28 (Messung 2019, angepasst auf 2026)", "Standardlastprofil H25"
 
 
@@ -60,7 +62,7 @@ def pv_profil() -> pd.Series:
 # ---------------------------------------------------------------- Einstellungen
 st.title("Stromkostenoptimierung im Privathaushalt")
 st.caption("Stromkosten eines Tages mit Festpreis und dynamischem Tarif, "
-           "auf Wunsch mit steuerbaren Geräten und PV-Anlage.")
+           "auf Wunsch mit steuerbaren Geräten, PV-Anlage und Batteriespeicher.")
 
 
 def euro(ct: float, vorzeichen: bool = False) -> str:
@@ -139,6 +141,15 @@ with st.sidebar:
                       help="Solarstrom deckt zuerst den Verbrauch im Haus, der Überschuss wird eingespeist. Vergütung "
                            f"{VERGUETUNG_CT:.1f} ct/kWh, bei negativem Börsenpreis 0. Anschaffungskosten sind nicht "
                            "enthalten.")
+    speicher = None
+    if st.toggle(f"Batteriespeicher ({KAPAZITAET_KWH:g} kWh)", value=False, key="speicher_an",
+                 help="Speichert PV-Überschuss für später. Beim dynamischen Tarif lädt die Optimierung auch billigen "
+                      "Netzstrom. Der Speicher versorgt nur das Haus und speist nichts ins Netz ein. "
+                      "Anschaffungskosten sind nicht enthalten."):
+        kapazitaet = st.number_input("Nutzbare Kapazität (kWh)", 1.0, 30.0, KAPAZITAET_KWH, 1.0, key="speicher_kwh",
+                                     help="Lade- und Entladeleistung wachsen mit: 0,5 kW je kWh (Daten-Logbuch, SFH28).")
+        speicher = Speicher(kapazitaet, kapazitaet * C_RATE)
+        st.caption(f"{speicher.leistung_kw:.1f} kW, Wirkungsgrad {WIRKUNGSGRAD_GESAMT:.0%}".replace(".", ","))
     st.subheader("Steuerbare Geräte")
     eauto_flex, pmin_ev = False, 0.0
     geraete = []
@@ -213,10 +224,12 @@ if dimm_an:
 optionen = dict(grenze_kw=grenze_kw, eauto_flexibel=eauto_flex, eauto_pmin_kw=pmin_ev, steuve_grenze_kw=deckel)
 if pv_an:
     optionen |= dict(pv_kw=pv_profil(), verguetung_ct=einspeiseverguetung(boerse))
+optionen |= dict(speicher=speicher)
+aktiv = bool(geraete) or speicher is not None          # es gibt etwas zu planen
 erg = aw.tag_konkret(preis, haushalt_kw * faktor, geraete, pd.Timestamp(tag), **optionen)
 # Mit PV lohnt sich Verschieben auch beim Festpreis (mehr Eigenverbrauch), deshalb eine eigene Optimierung
 erg_fest = (aw.tag_konkret(pd.Series(festpreis, index=preis.index), haushalt_kw * faktor, geraete, pd.Timestamp(tag),
-                           **optionen) if pv_an and geraete else erg)
+                           **optionen) if pv_an and aktiv else erg)
 if erg.status == "Grenze unerfüllbar":
     st.error(f"Mit der Leistungsgrenze von {grenze_kw:.1f} kW gibt es keine zulässige Lösung "
              f"(Solver-Status: {erg.status}). Grenze erhöhen (Seitenleiste, „Haushalt und Netzanschluss“) oder Zeitfenster verlängern. "
@@ -234,30 +247,36 @@ ref, opt = sum(kosten_ref.values()), sum(kosten_opt.values())
 energie = tagesenergie_kwh(erg, tag)
 kwh_tag = sum(energie.values())
 fix_ct = fixkosten_ct(modul3)
-OHNE_PV = "Festpreis ohne PV"
-DYNAMISCH = "Dynamisch mit PV" if pv_an else "Dynamisch"
+ANLAGEN = " + ".join(["PV"] * pv_an + ["Speicher"] * (speicher is not None))
+MIT = f" mit {ANLAGEN}" if ANLAGEN else ""
+OHNE_PV = "Festpreis ohne PV" + (" und Speicher" if speicher else "")
+DYNAMISCH = "Dynamisch" + MIT
 DYN_REF = f"{DYNAMISCH}, wie geplant"
-FEST = ("Festpreis mit PV" + (", optimiert" if geraete else "")) if pv_an else "Festpreis"
-vergleich = {FEST: kosten_festpreis(erg_fest, tag, festpreis, optimiert=True)}
-if pv_an and geraete:
-    vergleich = {"Festpreis mit PV, wie geplant": kosten_festpreis(erg, tag, festpreis)} | vergleich
+FEST_REF = f"Festpreis{MIT}, wie geplant"
+if pv_an:
+    FEST = f"Festpreis{MIT}" + (", optimiert" if aktiv else "")
+    vergleich = {FEST: kosten_festpreis(erg_fest, tag, festpreis, optimiert=True)}
+else:           # ohne PV ist beim Festpreis die Uhrzeit egal und ein Speicher bringt nichts, er bleibt aus
+    FEST = "Festpreis"
+    vergleich = {FEST: {name: kwh * festpreis for name, kwh in energie.items()}}
+if pv_an and aktiv:
+    vergleich = {FEST_REF: kosten_festpreis(erg, tag, festpreis)} | vergleich
 if pv_an:       # derselbe Verbrauch ohne Anlage: beim Festpreis ist die Uhrzeit egal, deshalb keine Optimierung
     vergleich = {OHNE_PV: {name: kwh * festpreis for name, kwh in energie.items()}} | vergleich
-if geraete:
+if aktiv:
     vergleich[DYN_REF] = kosten_dynamisch(erg, tag, False, fix_ct)
-DYN = f"{DYNAMISCH}, optimiert" if geraete else DYNAMISCH
+DYN = f"{DYNAMISCH}, optimiert" if aktiv else DYNAMISCH
 vergleich[DYN] = kosten_dynamisch(erg, tag, True, fix_ct)
 summe = {name: sum(k.values()) for name, k in vergleich.items()}
 k_fest, k_opt = summe[FEST], summe[DYN]
 
 st.markdown(f"**Tageskosten des ganzen Haushalts** ({kwh_tag:.1f} kWh, davon {energie[HAUSHALT]:.1f} kWh "
             .replace(".", ",") + f"{'Restlast' if geraete else 'Haushaltslast'} {kurzname})")
-FEST_REF = "Festpreis mit PV, wie geplant"
-mit_ref = pv_an and bool(geraete)              # nur mit PV hängen die Kosten beim Festpreis von der Uhrzeit ab
+mit_ref = pv_an and aktiv              # nur mit PV hängen die Kosten beim Festpreis von der Uhrzeit ab
 schnitt = f"{k_opt / kwh_tag:.1f} ct/kWh".replace(".", ",")
 schnitt_fest = f"{k_fest / kwh_tag:.1f} ct/kWh".replace(".", ",")
 hilfe_fest = (f"{kwh_tag:.1f} kWh × {festpreis:.1f} ct/kWh".replace(".", ","))
-hilfe_pv = ", abzüglich PV-Eigenverbrauch und Einspeiseerlös" if pv_an else ""
+hilfe_pv = (", abzüglich PV-Eigenverbrauch" + (", Speicherstrom" if speicher else "") + " und Einspeiseerlös") if pv_an else ""
 
 
 def ggue(name: str, basis: str, text: str) -> str:
@@ -269,37 +288,35 @@ kacheln = []
 if pv_an:
     kacheln.append((OHNE_PV, "Vergleich ohne Anlage", hilfe_fest))
 if mit_ref:
-    kacheln.append((FEST_REF, ggue(FEST_REF, OHNE_PV, "ohne PV"), hilfe_fest + hilfe_pv))
-kacheln.append((FEST, ggue(FEST, OHNE_PV, "ohne PV") if pv_an else None, hilfe_fest + hilfe_pv))
-if geraete:
+    kacheln.append((FEST_REF, ggue(FEST_REF, OHNE_PV, f"ohne {ANLAGEN}"), hilfe_fest + hilfe_pv))
+kacheln.append((FEST, ggue(FEST, OHNE_PV, f"ohne {ANLAGEN}") if pv_an else None, hilfe_fest + hilfe_pv))
+if aktiv:
     kacheln.append((DYN_REF, ggue(DYN_REF, FEST_REF if mit_ref else FEST, "Festpreis" + (" geplant" if mit_ref else "")), None))
-kacheln.append((DYN, ggue(DYN, FEST, "Festpreis" + (" optimiert" if mit_ref else " mit PV" if pv_an else "")), None))
-spalten = st.columns(len(kacheln) + (not mit_ref))
+kacheln.append((DYN, ggue(DYN, FEST, "Festpreis" + (" optimiert" if mit_ref else MIT if pv_an else "")), None))
+hilfe_schnitt = ("Tageskosten geteilt durch Tagesverbrauch, inklusive Fixkosten"
+                 + (", PV-Eigenverbrauch und Einspeiseerlös" if pv_an else "") + (", Speicher" if speicher else ""))
+# Mit PV und etwas zu planen: Festpreis in der ersten, dynamischer Tarif in der zweiten Zeile
+spalten = [*st.columns(3), *st.columns(3)] if mit_ref else st.columns(len(kacheln) + 1)
 for spalte, (name, delta, hilfe) in zip(spalten, kacheln):
     spalte.metric(name, euro(summe[name]), delta, help=hilfe, delta_arrow="off",
                   delta_color="off" if name == OHNE_PV else "inverse")
-hilfe_schnitt = ("Tageskosten geteilt durch Tagesverbrauch, inklusive Fixkosten"
-                 + (", PV-Eigenverbrauch und Einspeiseerlös" if pv_an else ""))
-if mit_ref:         # fünf Kostenkacheln füllen die Zeile, der Durchschnittspreis steht deshalb darunter
-    st.caption(f"Ø Preis optimiert, mit PV: dynamisch {schnitt}, Festpreis {schnitt_fest}", help=hilfe_schnitt)
-else:
-    spalten[-1].metric("Ø Preis dynamisch" + (" mit PV" if pv_an else "") + (", optimiert" if geraete else ""), schnitt,
-                       f"{'Festpreis mit PV' if pv_an else 'Festpreis'} {schnitt_fest}", delta_color="off",
-                       delta_arrow="off", help=hilfe_schnitt)
+spalten[-1].metric(f"Ø Preis dynamisch{MIT}" + (", optimiert" if aktiv else ""), schnitt,
+                   f"Festpreis{MIT if pv_an else ''} {schnitt_fest}", delta_color="off", delta_arrow="off", help=hilfe_schnitt)
 
 # Ein Balken je Tarif, zusammengesetzt aus Haushaltslast, Geräten und Fixkosten
 balken = go.Figure()
-for teil in [HAUSHALT, *(g.name for g in geraete), FIXKOSTEN, *((PV_EIGEN, PV_ERLOES) if pv_an else ())]:
+for teil in [HAUSHALT, *(g.name for g in geraete), FIXKOSTEN, *((PV_EIGEN, PV_ERLOES) if pv_an else ()),
+             *((SPEICHER,) if speicher else ())]:
     werte = [v.get(teil, 0) for v in vergleich.values()]
     balken.add_bar(y=list(vergleich), x=[w / 100 for w in werte], name=teil, orientation="h",
-                   marker_color={HAUSHALT: "#9aa5b1", FIXKOSTEN: "#5b6470", PV_EIGEN: PV_FARBE,
+                   marker_color={HAUSHALT: "#9aa5b1", FIXKOSTEN: "#5b6470", PV_EIGEN: PV_FARBE, SPEICHER: SPEICHER_FARBE,
                                  PV_ERLOES: "#f2b89a"}.get(teil) or FARBEN[teil],
                    text=[euro(w) if w else "" for w in werte], textposition="inside", insidetextanchor="middle",
                    textangle=0, hovertemplate="%{x:.2f} €")
 for name, v in vergleich.items():
-    balken.add_annotation(y=name, x=sum(max(w, 0) for w in v.values()) / 100, text=f"<b>{'Summe ' if pv_an else ''}{euro(summe[name])}</b>",
+    balken.add_annotation(y=name, x=sum(max(w, 0) for w in v.values()) / 100, text=f"<b>{'Summe ' if ANLAGEN else ''}{euro(summe[name])}</b>",
                           showarrow=False, xanchor="left", xshift=6)
-if pv_an:       # Abzüge stehen links der Null, deshalb die Summe als eigene Marke
+if ANLAGEN:     # Abzüge stehen links der Null, deshalb die Summe als eigene Marke
     balken.add_scatter(y=list(vergleich), x=[s / 100 for s in summe.values()], name="Tageskosten (Summe)", mode="markers",
                        marker=dict(symbol="diamond", size=13, color="#111", line=dict(color="white", width=1.5)),
                        hovertemplate="%{x:.2f} €")
@@ -310,7 +327,7 @@ balken.update_layout(barmode="relative", height=130 + 62 * len(vergleich), margi
                      legend=dict(orientation="h", y=-0.3, traceorder="normal"), hovermode="y unified",
                      uniformtext=dict(minsize=10, mode="hide"))
 balken.update_yaxes(autorange="reversed")
-balken.update_xaxes(title_text="Stromkosten des Tages in €" + ("" if pv_an else ", gestrichelt: Festpreis"), rangemode="tozero")
+balken.update_xaxes(title_text="Stromkosten des Tages in €" + ("" if ANLAGEN else ", gestrichelt: Festpreis"), rangemode="tozero")
 with st.expander("Kosten je Verbraucher und Tarif", expanded=False):
     st.plotly_chart(balken, width="stretch", key="fig_tarife")
 
@@ -360,14 +377,16 @@ fig.add_scatter(x=x, y=erg.grundlast_kw, name=f"Restlast {kurzname}" if geraete 
 for name, p in last_opt.items():
     fig.add_scatter(x=x, y=p, name=name, stackgroup="l", fillcolor=FARBEN[name],
                     line=dict(width=0, shape="hv"), row=2, col=1)
+if speicher:
+    fig.add_scatter(x=x, y=erg.speicher_opt.laden_kw, name="Speicher lädt", stackgroup="l", fillcolor=SPEICHER_FARBE,
+                    line=dict(width=0, shape="hv"), row=2, col=1)
 fig.add_scatter(x=x, y=erg.grundlast_kw + sum(last_ref.values()), name="wie geplant",
                 line=dict(color="#222", dash="dash", width=1.5, shape="hv"), row=2, col=1)
 fig.add_vline(x=pd.Timestamp(tag) + pd.Timedelta(days=1), line=dict(color="#999", dash="dot"))
 if pv_an:
     fig.add_scatter(x=x, y=erg.pv_kw, name="PV-Leistung", line=dict(color=PV_FARBE, width=2, shape="hv"), row=2, col=1)
 # Leistungsgrenze nur einzeichnen, wenn der Netzbezug sie überschreitet (wie geplant oder optimiert)
-bezug_max = max((erg.grundlast_kw + sum(p.values()) - (erg.pv(opt_an) if pv_an else 0)).max()
-                for opt_an, p in ((False, last_ref), (True, last_opt)))
+bezug_max = max(erg.netz_kw(o)[0].max() for o in (False, True))
 if grenze_kw is not None and bezug_max > grenze_kw + 1e-3:
     fig.add_hline(y=grenze_kw, line=dict(color="#d1495b", width=1.5, dash="dashdot"), row=2, col=1,
                   annotation_text=f"Leistungsgrenze {grenze_kw:.1f} kW", annotation_position="top left")
@@ -403,14 +422,16 @@ def _zeitraum(p: "np.ndarray") -> str:
 
 if pv_an:
     st.subheader("PV-Anlage: Eigenverbrauch und Einspeisung")
-    st.caption("Solarstrom deckt in jeder Viertelstunde zuerst den Verbrauch im Haus. Nur der Überschuss geht ins Netz. "
-               "Dargestellt für den dynamischen Tarif" + (", optimiert." if geraete else "."))
+    st.caption("Solarstrom deckt in jeder Viertelstunde zuerst den Verbrauch im Haus. "
+               + ("Der Überschuss lädt den Speicher, der Rest geht ins Netz. " if speicher else "Nur der Überschuss geht ins Netz. ")
+               + "Dargestellt für den dynamischen Tarif" + (", optimiert." if aktiv else "."))
     heute = np.asarray(erg.index.date == tag)
     ertrag = erg.pv_kw[heute].sum() / 4
     last_heute = erg.grundlast_kw + sum(last_opt.values())
     pv_genutzt = erg.pv(True)              # ohne die bei negativem Endpreis abgeregelte Leistung
     eigen_kw = np.minimum(last_heute, pv_genutzt)
-    ueberschuss = pv_genutzt - eigen_kw
+    in_speicher = speicher_aus_pv_kw(erg, True)
+    ueberschuss = pv_genutzt - eigen_kw - in_speicher
     abgeregelt = erg.pv_kw - pv_genutzt
     verguetet = erg.verguetung_ct > 0
     p = st.columns(4)
@@ -419,7 +440,7 @@ if pv_an:
     if geraete:
         eigen_ref = np.minimum(erg.grundlast_kw + sum(last_ref.values()), erg.pv_kw)[heute].sum() / 4
         zusatz = f"{eigen_kw[heute].sum() / 4 - eigen_ref:+.1f} kWh ggü. wie geplant".replace(".", ",")
-    p[1].metric("Eigenverbrauch", f"{eigen_kw[heute].sum() / 4:.1f} kWh".replace(".", ","), zusatz if geraete else None,
+    p[1].metric("Eigenverbrauch direkt" if speicher else "Eigenverbrauch", f"{eigen_kw[heute].sum() / 4:.1f} kWh".replace(".", ","), zusatz if geraete else None,
                 delta_arrow="off", delta_color="off", help=f"{quote:.0%} des PV-Ertrags")
     p[2].metric("Einspeisung vergütet", f"{ueberschuss[heute & verguetet].sum() / 4:.1f} kWh".replace(".", ","),
                 help=f"{VERGUETUNG_CT:.1f} ct/kWh".replace(".", ","))
@@ -430,6 +451,7 @@ if pv_an:
                    + f"{abgeregelt[heute].sum() / 4:.1f} kWh".replace(".", ",") + ".")
     f = go.Figure()
     for werte, titel, farbe in [(eigen_kw, "Eigenverbrauch", PV_FARBE),
+                                *([(in_speicher, "In den Speicher", SPEICHER_FARBE)] if speicher else []),
                                 (np.where(verguetet, ueberschuss, 0), "Einspeisung vergütet", "#f2b89a"),
                                 (np.where(verguetet, 0, ueberschuss), "Einspeisung ohne Vergütung", "#a8a29e"),
                                 *([(abgeregelt, "Abgeregelt", "#e7e5e4")] if abgeregelt.sum() > 0 else [])]:
@@ -442,11 +464,47 @@ if pv_an:
     f.update_yaxes(title_text="Leistung in kW", rangemode="tozero")
     st.plotly_chart(f, width="stretch", key="fig_pv")
 
+if speicher:
+    st.subheader("Batteriespeicher")
+    st.caption("Dargestellt für den dynamischen Tarif, optimiert. Der Ladestand ist um 24 Uhr gleich hoch wie um 0 Uhr, der Speicher "
+               "speist nichts ins Netz ein. Am Folgetag ruht er.")
+    plan, plan_ref = erg.speicher_opt, erg.speicher_ref
+    aus_pv = speicher_aus_pv_kw(erg, True)
+    q = st.columns(4)
+    q[0].metric("Geladen aus PV", f"{aus_pv.sum() / 4:.1f} kWh".replace(".", ","))
+    q[1].metric("Geladen aus dem Netz", f"{(plan.laden_kw - aus_pv).sum() / 4:.1f} kWh".replace(".", ","))
+    q[2].metric("Ans Haus abgegeben", f"{plan.entladen_kw.sum() / 4:.1f} kWh".replace(".", ","),
+                f"wie geplant {plan_ref.entladen_kw.sum() / 4:.1f} kWh".replace(".", ","), delta_color="off", delta_arrow="off",
+                help="„Wie geplant“: lädt nur PV-Überschuss und entlädt bei Bedarf, ohne auf den Preis zu achten.")
+    q[3].metric("Verluste", f"{(plan.laden_kw - plan.entladen_kw).sum() / 4:.1f} kWh".replace(".", ","))
+    tag_i = np.append(np.asarray(erg.index.date == tag), False)[:-1]
+    xt, n_t = x[tag_i], int(tag_i.sum())
+    f = make_subplots(specs=[[{"secondary_y": True}]])
+    f.add_scatter(x=xt, y=aus_pv[tag_i], name="Lädt aus PV", stackgroup="s", fillcolor=PV_FARBE, line=dict(width=0, shape="hv"))
+    f.add_scatter(x=xt, y=(plan.laden_kw - aus_pv)[tag_i], name="Lädt aus dem Netz", stackgroup="s", fillcolor="#64748b",
+                  line=dict(width=0, shape="hv"))
+    f.add_scatter(x=xt, y=-plan.entladen_kw[tag_i], name="Entlädt ins Haus", stackgroup="e", fillcolor=SPEICHER_FARBE,
+                  line=dict(width=0, shape="hv"))
+    f.update_traces(hovertemplate="%{y:.2f} kW")
+    xs = pd.date_range(xt[0], periods=n_t + 1, freq="15min")
+    f.add_scatter(x=xs, y=plan.ladestand_kwh[:n_t + 1], name="Ladestand", line=dict(color="#111", width=2),
+                  hovertemplate="%{y:.1f} kWh", secondary_y=True)
+    f.add_scatter(x=xs, y=plan_ref.ladestand_kwh[:n_t + 1], name="Ladestand wie geplant",
+                  line=dict(color="#111", width=1.2, dash="dash"), hovertemplate="%{y:.1f} kWh", secondary_y=True)
+    f.update_layout(height=340, hovermode="x unified", legend=dict(orientation="h", y=-0.3), margin=dict(t=10, l=10, r=10, b=10))
+    f.update_xaxes(tickformat="%H:%M", title_text="Uhrzeit (Ortszeit, nur gewählter Tag)")
+    f.update_yaxes(title_text="Leistung in kW", range=[-speicher.leistung_kw * 1.05, speicher.leistung_kw * 1.05], secondary_y=False)
+    f.update_yaxes(title_text="Ladestand in kWh", range=[-speicher.kapazitaet_kwh * 1.05, speicher.kapazitaet_kwh * 1.05],
+                   tickvals=[0, speicher.kapazitaet_kwh / 2, speicher.kapazitaet_kwh], showgrid=False, secondary_y=True)
+    st.plotly_chart(f, width="stretch", key="fig_speicher")
+
 if geraete:
     st.subheader("Beitrag der einzelnen Geräte")
     gespart = summe[DYN_REF] - k_opt
-    st.markdown(f"Verschieben spart an diesem Tag **{euro(gespart)}**"
-                + (f" ({gespart / ref * 100:.0f} % der Gerätekosten)." if ref > 0 and not pv_an else "."))
+    st.markdown(f"{'Verschieben und Speichersteuerung sparen' if speicher else 'Verschieben spart'} an diesem Tag **{euro(gespart)}**"
+                + (f" ({gespart / ref * 100:.0f} % der Gerätekosten)." if ref > 0 and not ANLAGEN else "."))
+    if speicher:
+        st.caption("Der Speicher ist in der Tabelle nicht enthalten: Gerätestrom, der aus ihm kommt, zählt hier wie Netzstrom.")
     if pv_an:
         ref_pv, opt_pv = geraete_mit_pv(erg, False), geraete_mit_pv(erg, True)
         kosten_ref, kosten_opt = ({n: w[0] for n, w in d.items()} for d in (ref_pv, opt_pv))
@@ -484,6 +542,10 @@ with st.expander("So wird gerechnet"):
   Ist sogar der Endpreis negativ, regelt sie die Anlage ab, weil Netzbezug dann bezahlt wird (nur im optimierten Betrieb).
   Vergütung {VERGUETUNG_CT:.1f} ct/kWh, bei negativem Börsenpreis 0. Der Festpreis wird mit PV ebenfalls optimiert. Der Ertrag gilt als
   bekannt, die Ersparnis ist also eine Obergrenze. Anschaffungskosten sind nicht enthalten.
+- **Batteriespeicher** (wenn eingeschaltet): {KAPAZITAET_KWH:g} kWh nutzbar, 0,5 kW je kWh, Wirkungsgrad {WIRKUNGSGRAD_GESAMT:.0%} für Laden und
+  Entladen zusammen. „Wie geplant“ lädt nur PV-Überschuss und entlädt bei Bedarf. Optimiert lädt er auch billigen Netzstrom, außer
+  während einer § 14a-Dimmung. Er speist nichts ein. Ladestand um 24 Uhr = Ladestand um 0 Uhr, die Höhe wählt die Optimierung.
+  Ohne PV bringt er beim Festpreis nichts und bleibt dort aus. Anschaffung, Alterung und Standby-Verbrauch sind nicht enthalten.
 - **Daten:** Stand des Excel-Datenlogbuchs. Aktualisieren mit `python daten_aus_logbuch.py <Logbuch.xlsx>`.
 - **Haushalt SFH28 (Annahme):** gemessene Viertelstundenwerte 2019 (WPuQ), übertragen auf 2026. Jeder Tag bekommt
   einen Tag aus 2019 mit gleichem Tagtyp, in der Regel mit gleichem Wochentag (Feiertage NRW).

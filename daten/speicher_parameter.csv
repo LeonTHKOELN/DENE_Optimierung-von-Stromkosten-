@@ -1,0 +1,4 @@
+parameter;wert;einheit;art;quelle
+kapazitaet_kwh;10;kWh nutzbar;Festlegung der Gruppe;Obergrenze nach Orth et al. 2022 (HTW Berlin): 1,5 kWh je kWp PV (hier 10,8 kWh) und 1,5 kWh je 1.000 kWh Jahresverbrauch
+c_rate;0.5;kW je kWh;Daten-Logbuch;Verhältnis der Batterie im Haus SFH28: 2,5 kW zu 5 kWh. Stute et al. 2024, Tab. 4, rechnen mit 1,0
+wirkungsgrad;0.90;Laden und Entladen zusammen (AC zu AC);Annahme;Größenordnung aus HTW Berlin/aquu 2026, S. 17-20: Batterie ca. 96 %, Laden ca. 96 %, Entladen ca. 97 %, zusammen ca. 89 %. Stute et al. 2024, Tab. 4: 95 %
