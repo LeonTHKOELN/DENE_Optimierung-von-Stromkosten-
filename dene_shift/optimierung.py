@@ -19,8 +19,23 @@ Nebenbedingungen
     Grundlast[t] + Σ Geräte[t] ≤ Grenze     optionale Leistungsgrenze (Hausanschluss)
     Σ SteuVE[t] ≤ Deckel[t]                 optionale Dimmung nach § 14a EnWG (nur SteuVE)
 
-Der § 14a-Deckel begrenzt den NETZBEZUG der SteuVE. Solange PV und Batterie fehlen, ist das
-ihre Leistung. Mit PV/Batterie muss links der zeitgleich selbst gedeckte Anteil abgezogen werden.
+Mit PV-Anlage (``pv_kw``) zählt der Austausch mit dem Netz statt der Last:
+
+    Grundlast[t] + Σ Geräte[t] - PV[t] = b[t] - e[t]      Energiebilanz (b Netzbezug, e Einspeisung, >= 0)
+    min Σ_t (preis[t] · b[t] - verguetung[t] · e[t]) · Δt
+    b[t] ≤ Grenze                                          Hausanschluss
+    b[t] ≤ M · u[t],  e[t] ≤ PV[t] · (1 - u[t])            nur wo preis[t] ≤ verguetung[t]
+
+PV-Strom deckt also immer zuerst den Verbrauch im Haus, nur der Überschuss wird eingespeist. Bei negativem
+Endpreis ist die Anlage abgeregelt (``pv.abregeln``, vorab in ``auswertung.py``). Die
+Binärvariable u verhindert gleichzeitigen Bezug und Einspeisung. Nötig ist sie nur, wo Netzstrom nicht
+teurer ist als die Vergütung; sonst wäre beides zugleich ohnehin unwirtschaftlich.
+
+Ein Batteriespeicher kommt später in dieselbe Bilanz: + Laden[t] - Entladen[t] auf der linken Seite,
+dazu Ladestand und Leistungsgrenzen.
+
+Der § 14a-Deckel begrenzt den NETZBEZUG der SteuVE. Der selbst gedeckte Anteil (PV-Überschuss nach der
+Haushaltslast) wird in ``auswertung.py`` auf den Deckel aufgeschlagen.
 
 Ohne Leistungsgrenze und mit E-Auto als Block liefert das Modell dieselben Kosten wie die
 Enumeration in ``geraete.bester_start`` (Validierungstest).
@@ -51,15 +66,42 @@ class OptErgebnis:
     kosten_ct: dict[str, float]       # Kosten je Gerät
 
 
+def _netzbilanz(m: pulp.LpProblem, preis: np.ndarray, last_ausdruck: dict[str, list], geraete: list[Geraet],
+                grundlast_kw: np.ndarray, pv_kw: np.ndarray, verguetung_ct: np.ndarray,
+                grenze_kw: float | None, laden: dict[int, tuple]) -> None:
+    """Zielfunktion und Energiebilanz am Hausanschluss mit PV-Anlage. Siehe Moduldocstring."""
+    kosten = []
+    pmax_geraete = sum(g.hoechstleistung_kw for g in geraete)
+    for t in range(len(preis)):
+        bezug = pulp.LpVariable(f"b_{t}", 0, grenze_kw)
+        einspeisung = pulp.LpVariable(f"e_{t}", 0, float(pv_kw[t]))
+        last = pulp.lpSum(l[t] for l in last_ausdruck.values())
+        m += last + float(grundlast_kw[t] - pv_kw[t]) == bezug - einspeisung, f"Bilanz_{t}"
+        if pv_kw[t] > 0 and preis[t] <= verguetung_ct[t] + 1e-9:
+            u = pulp.LpVariable(f"u_{t}", cat="Binary")
+            m += bezug <= float(grundlast_kw[t] + pmax_geraete) * u, f"Nur_Bezug_{t}"
+            m += einspeisung <= float(pv_kw[t]) * (1 - u), f"Nur_Einspeisung_{t}"
+        ueberschuss = float(max(pv_kw[t] - grundlast_kw[t], 0))
+        if t in laden and ueberschuss > 0:
+            # Verschärfung: ändert keine zulässige Lösung, verkürzt aber die Rechenzeit deutlich. Den PV-Überschuss
+            # kann das E-Auto nur nutzen, soweit es in dieser Viertelstunde auch wirklich lädt.
+            p, laedt = laden[t]
+            m += bezug >= p - ueberschuss * laedt, f"PV_Laden_{t}"
+        kosten.append(DT_H * (float(preis[t]) * bezug - float(verguetung_ct[t]) * einspeisung))
+    m.setObjective(pulp.lpSum(kosten))
+
+
 def optimiere(preis_ct: np.ndarray, geraete: list[Geraet], fenster: list[Fenster],
               grundlast_kw: np.ndarray | None = None, grenze_kw: float | None = None,
               eauto_flexibel: bool = False, zeitlimit_s: float = 20,
-              eauto_pmin_kw: float = 0.0, steuve_grenze_kw: np.ndarray | None = None) -> OptErgebnis:
+              eauto_pmin_kw: float = 0.0, steuve_grenze_kw: np.ndarray | None = None,
+              pv_kw: np.ndarray | None = None, verguetung_ct: np.ndarray | None = None) -> OptErgebnis:
     """Löst das MILP für alle Geräte gemeinsam. Siehe Moduldocstring."""
     n = len(preis_ct)
     preis = np.nan_to_num(np.asarray(preis_ct, dtype=float), nan=1e4)   # fehlende Preise meiden
     m = pulp.LpProblem("lastverschiebung", pulp.LpMinimize)
     last_ausdruck: dict[str, list] = {}
+    laden: dict[int, tuple] = {}                 # E-Auto je Viertelstunde: (Leistung, lädt ja/nein)
 
     for g, f in zip(geraete, fenster):
         ende = min(f.ende, n)
@@ -76,6 +118,7 @@ def optimiere(preis_ct: np.ndarray, geraete: list[Geraet], fenster: list[Fenster
                     if steuve_grenze_kw is not None and steuve_grenze_kw[t] < eauto_pmin_kw:
                         m += r == 0, f"Pause_{t}"            # Deckel unter P_min: Laden unmöglich
                     reste.append(r)
+                    laden[t] = (p[t], z + r)
                 m += pulp.lpSum(reste) <= 1, "Eine_Restviertelstunde"
             m += pulp.lpSum(p[t] * DT_H for t in range(f.start, ende)) == g.energie_kwh, "E_Auto_Energie"
             last_ausdruck[g.name] = p
@@ -94,10 +137,14 @@ def optimiere(preis_ct: np.ndarray, geraete: list[Geraet], fenster: list[Fenster
                     last[s + k].append(pk * var)
         last_ausdruck[g.name] = [pulp.lpSum(x) if x else 0 for x in last]
 
-    m += pulp.lpSum(preis[t] * DT_H * pulp.lpSum(l[t] for l in last_ausdruck.values())
-                    for t in range(n))
+    if pv_kw is not None:
+        _netzbilanz(m, np.where(np.isfinite(preis_ct), preis, 1e3), last_ausdruck, geraete, grundlast_kw, pv_kw,
+                    verguetung_ct, grenze_kw, laden)
+    else:
+        m += pulp.lpSum(preis[t] * DT_H * pulp.lpSum(l[t] for l in last_ausdruck.values())
+                        for t in range(n))
 
-    if grenze_kw is not None:
+    if grenze_kw is not None and pv_kw is None:
         basis = np.zeros(n) if grundlast_kw is None else np.asarray(grundlast_kw, dtype=float)
         for t in range(n):
             summe = pulp.lpSum(l[t] for l in last_ausdruck.values())
@@ -111,7 +158,10 @@ def optimiere(preis_ct: np.ndarray, geraete: list[Geraet], fenster: list[Fenster
             if len(summe):
                 m += summe <= float(steuve_grenze_kw[t]), f"Dimmung_{t}"
 
-    m.solve(pulp.PULP_CBC_CMD(msg=False, timeLimit=zeitlimit_s))
+    # Mit PV gibt es viele gleich gute Lösungen: 0,01 ct Abstand zum Optimum genügt. An wenigen Tagen im Jahr
+    # endet die Suche nach 5 s mit der besten gefundenen Lösung.
+    optionen = dict(timeLimit=zeitlimit_s) if pv_kw is None else dict(timeLimit=min(zeitlimit_s, 5), gapAbs=0.01)
+    m.solve(pulp.PULP_CBC_CMD(msg=False, **optionen))
     status = pulp.LpStatus[m.status]
     last_kw, kosten = {}, {}
     for name, ausdruck in last_ausdruck.items():

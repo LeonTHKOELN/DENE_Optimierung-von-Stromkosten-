@@ -2,7 +2,7 @@
 
 Streamlit-App: Für einen gewählten Tag vergleicht sie die Stromkosten des ganzen Haushalts beim Festpreis und beim
 dynamischen Tarif (festes Netzentgelt oder § 14a Modul 3) und zeigt, wie viel das Verschieben von Waschtrockner,
-Spülmaschine und E-Auto zusätzlich spart.
+Spülmaschine und E-Auto zusätzlich spart, auf Wunsch mit PV-Anlage.
 
 ## Installation und Start
 
@@ -23,11 +23,12 @@ Später genügen `source .venv/bin/activate` und die letzte Zeile. Tests: `pytho
 ## Bedienung
 
 - **Seitenleiste:** Haushaltslast für die Rechnung (SFH28 oder H25), § 14a Modul 3, Stromsteuer 2027, Festpreis,
-  Lieferantenaufschlag, Leistungsgrenzen und Geräte mit geplantem Start und „fertig in max. h“ (Flexibilitätsfenster).
+  Lieferantenaufschlag, PV-Anlage, Leistungsgrenzen und Geräte mit geplantem Start und „fertig in max. h“ (Flexibilitätsfenster).
 - **Hauptseite:** Jeder Tag im Jahr 2026 ist wählbar. Darunter stehen:
   - Tageskosten des ganzen Haushalts: Festpreis, dynamisch wie geplant, dynamisch optimiert, Ø Preis
   - Kosten je Verbraucher und Tarif als Balkendiagramm (eingeklappt)
   - Preisbestandteile (eingeklappt), Preis- und Lastdiagramm
+  - mit PV-Anlage: Eigenverbrauch, Einspeisung und Abregelung je Viertelstunde
   - Beitrag der einzelnen Geräte mit Laufzeiten und Ersparnis
   - Haushaltslast SFH28, Standardlastprofil H25 (eingeklappt)
 
@@ -41,7 +42,7 @@ Datenstand ist das Excel-Datenlogbuch (aktuell `Daten-Logbuch_8.xlsx`). Nach Än
 python daten_aus_logbuch.py "Pfad/zu/Daten-Logbuch_8.xlsx"
 ```
 
-Das Skript schreibt SFH28, H25, Börsenpreise, Geräteprofile und Nutzungen neu nach `daten/`. Netzentgelte, Umlagen,
+Das Skript schreibt SFH28, H25, Börsenpreise, Geräteprofile, Nutzungen, Strahlung und PV-Parameter neu nach `daten/`. Netzentgelte, Umlagen,
 Festpreis, E-Auto und Hausanschluss stehen als Konstanten im Code und müssen bei Änderungen dort angepasst werden.
 
 ## Modell
@@ -64,6 +65,22 @@ Festpreis, E-Auto und Hausanschluss stehen als Konstanten im Code und müssen be
 | § 14a-Dimmung | optional: nur Wallbox ≤ 4,2 kW im gewählten Zeitraum, auch in der Referenz | BNetzA BK6-22-300, Anlage 1, Ziffer 4.5 |
 | Optimierung | gemeinsames MILP für alle Geräte (PuLP 2.x, Solver CBC): Blockgeräte als Binärvariablen je Startzeit, E-Auto aus oder Mindestleistung bis 11 kW je Viertelstunde bis zur Abfahrt (eine Rest-Viertelstunde erlaubt), Hausanschluss- und § 14a-Grenze. Validiert gegen vollständige Enumeration | Stute et al. 2024 (Formulierung E-Auto) |
 
+### PV-Anlage
+
+Leistung = 7,2 kWp × Strahlung auf die Modulfläche (35° Süd) / 1000 × 0,84, höchstens 6 kW; Jahresertrag 2026 bis 23.12.: 8.704 kWh.
+In jeder Viertelstunde gilt die Energiebilanz **Haushalt + Geräte − PV = Netzbezug − Einspeisung**.
+
+| Situation | Verwendung des PV-Stroms |
+|---|---|
+| Normalfall | zuerst Verbrauch im Haus, Überschuss ins Netz für 7,7 ct/kWh |
+| Börsenpreis negativ | zuerst Verbrauch im Haus, Überschuss ohne Vergütung ins Netz (§ 51 EEG) |
+| auch Endpreis negativ | optimierter Betrieb: Anlage abgeregelt, weil Netzbezug bezahlt wird |
+
+- Das MILP verschiebt die Geräte und bestimmt so den Eigenverbrauch. Mit PV wird auch der Festpreis optimiert.
+- Nutzt ein Gerät nach Mitternacht PV-Strom des Folgetags, zählt das zum Tag des Geräts.
+- Die § 14a-Dimmung begrenzt nur den Netzbezug der Wallbox; PV-Überschuss nach der Haushaltslast kommt dazu.
+- Ein Batteriespeicher lässt sich in derselben Bilanz ergänzen (Laden, Entladen, Ladestand).
+
 ### Grenzen des Modells
 
 - Preise im Fenster gelten als bekannt. Tatsächlich stehen die Preise des Folgetags erst gegen 13 Uhr fest.
@@ -78,7 +95,8 @@ Festpreis, E-Auto und Hausanschluss stehen als Konstanten im Code und müssen be
 - Der Schalter „Stromsteuer 2027“ wirkt nur auf den dynamischen Tarif.
 - Modul 1 und 3 setzen eine steuerbare Verbrauchseinrichtung voraus (Wallbox). Für Waschen und Spülen gilt Modul 3 nur bei
   gemeinsamem Zähler mit der Wallbox.
-- PV, Batteriespeicher und Wärmepumpe sind noch nicht enthalten.
+- Der PV-Ertrag gilt als bekannt, real gäbe es nur eine Vorhersage. Anschaffungskosten der PV-Anlage sind nicht enthalten.
+- Batteriespeicher und Wärmepumpe sind noch nicht enthalten.
 
 ## Dateien
 
@@ -88,14 +106,16 @@ Festpreis, E-Auto und Hausanschluss stehen als Konstanten im Code und müssen be
 - `dene_shift/slp.py` – H25-Profil (Feiertage NRW, Sommerzeit)
 - `dene_shift/geraete.py` – Geräteprofile, Nutzungen und günstigster Start
 - `dene_shift/preise.py` – Energy-Charts-CSV einlesen
+- `dene_shift/pv.py` – PV-Leistung, Einspeisevergütung und Abregelung
 - `dene_shift/tarif.py` – dynamischer Preis und Modul-3-Zeitfenster
 - `dene_shift/netz.py` – Hausanschluss, Mindestleistung und Dimmung nach § 14a
 - `dene_shift/optimierung.py` – MILP für alle Geräte gemeinsam (Leistungsgrenzen, E-Auto)
 - `dene_shift/auswertung.py` – Tagesanalyse der Geräte
 - `dene_shift/tageskosten.py` – Tageskosten des ganzen Haushalts je Tarif, Fixkosten
 - `daten/parameter_eauto_netz.csv` – Parameter mit Quellen
-- `daten/` – SFH28 2026, H25, Geräteprofile, Nutzungen, Börsenpreise 2026 (bis 22.12.). Nicht mehr verwendet:
+- `daten/` – SFH28 2026, H25, Geräteprofile, Nutzungen, Börsenpreise 2026 (bis 22.12.), Strahlung (bis 23.12.),
+  PV-Parameter. Nicht mehr verwendet:
   `bdew_h25.csv`, `energy_charts_DE-LU_2025.csv`
 
 Lizenzen: Code MIT; H25 über demandlib (MIT); DEDDIAG CC BY 4.0; SFH28-Lastdaten aus WPuQ v2.0 (Schlemminger et al.,
-doi:10.5281/zenodo.5642902), CC BY 4.0, von 2019 auf 2026 übertragen; Energy-Charts laut Datenreihe.
+doi:10.5281/zenodo.5642902), CC BY 4.0, von 2019 auf 2026 übertragen; Wetterdaten: Open-Meteo.com, CC BY 4.0; Energy-Charts laut Datenreihe.

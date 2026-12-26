@@ -275,3 +275,111 @@ def test_app_tageskosten():
     assert kosten(app)[:3] == pytest.approx([5.93, 4.90, 4.49], abs=0.01)
     app.number_input(key="aufschlag").set_value(2.0).run()     # 2 ct/kWh netto auf 15,9 kWh
     assert kosten(app)[2] == pytest.approx(4.49 + 15.9 * 0.02 * 1.19, abs=0.02)
+
+
+# ------------------------------------------------------------------ PV-Anlage
+def _pv_fall(preis, pv, verg, profil=(2.0, 2.0), basis=0.0, grenze=None):
+    from dene_shift.optimierung import Fenster, optimiere
+    n = len(preis)
+    g = Geraet("Spülmaschine", profil, 1)
+    opt = optimiere(np.array(preis, float), [g], [Fenster(0, n)], np.full(n, basis), grenze, pv_kw=np.array(pv, float),
+                    verguetung_ct=np.array(verg, float))
+    return opt, opt.last_kw["Spülmaschine"]
+
+
+def test_pv_logbuch_kontrollwerte():
+    from dene_shift.pv import einspeiseverguetung, pv_leistung
+    pv = pv_leistung()
+    assert pv.sum() / 4 == pytest.approx(8704, abs=1) and pv.max() <= 6
+    assert pv.loc["2026-06-25 10:30"] == pytest.approx(4.29, abs=0.01)      # Prüfwert 08:30 UTC
+    assert list(einspeiseverguetung(pd.Series([-0.01, 0.0, 5.0]))) == [0, 7.7, 7.7]
+
+
+def test_pv_geraet_laeuft_in_der_sonne():
+    """Handrechnung: Netzstrom ist morgens etwas billiger, der PV-Strom ist trotzdem günstiger (7,7 statt 25 ct)."""
+    opt, last = _pv_fall([25, 25, 30, 30, 30, 30], [0, 0, 0, 4, 4, 0], [7.7] * 6)
+    assert opt.status == "Optimal" and list(np.flatnonzero(last)) == [3, 4]
+
+
+def test_pv_negativer_preis_kein_doppelter_handel():
+    """Bei negativem Endpreis darf das Modell nicht beliebig Netzstrom beziehen und gleichzeitig einspeisen."""
+    opt, last = _pv_fall([-5, -5, -5, -5], [4, 4, 0, 0], [0] * 4)
+    assert opt.status == "Optimal" and list(np.flatnonzero(last)) == [2, 3]         # bezahlter Bezug ohne Sonne
+
+
+def test_pv_abregelung_nur_bei_negativem_endpreis():
+    from dene_shift.pv import abregeln
+    assert list(abregeln(np.array([4, 4, 4.0]), np.array([-0.1, 0, 30]))) == [0, 4, 4]
+
+
+def test_pv_hausanschluss_zaehlt_netzbezug():
+    assert _pv_fall([30, 30], [0, 0], [7.7] * 2, basis=2.0, grenze=3)[0].status != "Optimal"
+    assert _pv_fall([30, 30], [2, 2], [7.7] * 2, basis=2.0, grenze=3)[0].status == "Optimal"
+
+
+@pytest.mark.parametrize("tag", ["2026-01-15", "2026-03-29", "2026-05-01", "2026-06-21", "2026-08-16", "2026-12-22"])
+@pytest.mark.parametrize("ankunft", ["18:00", "12:00"])
+def test_pv_tageskosten_stimmen_mit_netzbilanz(tag, ankunft):
+    from dataclasses import replace
+    from dene_shift import auswertung as aw
+    from dene_shift.haushalt import lade_sfh28
+    from dene_shift.preise import lade_mitgeliefert
+    from dene_shift.pv import einspeiseverguetung, pv_leistung
+    from dene_shift.tageskosten import kosten_dynamisch
+    boerse = lade_mitgeliefert(2026)[0]
+    preis = endkundenpreis(boerse, Tarif(), True)["brutto"]
+    geraete = [STANDARD_GERAETE["Waschtrockner"], STANDARD_GERAETE["Spülmaschine"],
+               replace(STANDARD_GERAETE["E-Auto"], standard_start=ankunft)]
+    basis = lade_sfh28()["kw"]
+    arg = dict(grenze_kw=30, eauto_flexibel=True, eauto_pmin_kw=4.14)
+    erg = aw.tag_konkret(preis, basis, geraete, pd.Timestamp(tag), pv_kw=pv_leistung(),
+                         verguetung_ct=einspeiseverguetung(boerse), **arg)
+    assert erg.status == "Optimal"
+    gueltig, heute = np.isfinite(erg.preis_ct), erg.index.date == pd.Timestamp(tag).date()
+
+    def netzkosten(last, optimiert):
+        netto = last - erg.pv(optimiert)
+        k = np.where(netto > 0, erg.preis_ct * netto, erg.verguetung_ct * netto)
+        return np.where(gueltig, k, 0) * 0.25
+
+    kosten = {}
+    for optimiert in (False, True):
+        last = erg.grundlast_kw + sum(erg.lastgang_kw(optimiert).values())
+        k, k0 = netzkosten(last, optimiert), netzkosten(erg.grundlast_kw, optimiert)
+        soll = k[heute].sum() + (k - k0)[~heute].sum()
+        kosten[optimiert] = sum(kosten_dynamisch(erg, pd.Timestamp(tag), optimiert, 0).values())
+        if gueltig.all():
+            assert kosten[optimiert] == pytest.approx(soll, abs=0.01)
+    assert kosten[True] <= kosten[False] + 0.01
+    ohne = aw.tag_konkret(preis, basis, geraete, pd.Timestamp(tag), **arg)
+    assert kosten[True] <= sum(kosten_dynamisch(ohne, pd.Timestamp(tag), True, 0).values()) + 0.01
+
+
+def test_pv_dimmung_begrenzt_nur_netzbezug():
+    from dene_shift import auswertung as aw
+    from dene_shift.geraete import eauto
+    idx = pd.date_range("2026-01-01", "2027-01-01", freq="15min", tz="Europe/Berlin", inclusive="left")
+    def reihe(w): return pd.Series(float(w), index=idx)
+    erg = aw.tag_konkret(reihe(30), reihe(1), [eauto(31)], pd.Timestamp("2026-06-01"), eauto_flexibel=True,
+                         steuve_grenze_kw=np.full(192, 4.2), pv_kw=reihe(4), verguetung_ct=reihe(7.7))
+    for o in (False, True):
+        assert erg.lastgang_kw(o)["E-Auto"].max() <= 4.2 + 3 + 1e-5       # 4,2 kW Netz + 3 kW PV-Überschuss
+    assert erg.lastgang_kw(False)["E-Auto"].max() == pytest.approx(7.2)
+
+
+def test_app_mit_pv():
+    from datetime import date
+    from pathlib import Path
+    from streamlit.testing.v1 import AppTest
+    def zahl(m): return float(m.value.split()[0].replace(",", "."))
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=60).run()
+    app.toggle(key="pv_an").set_value(True).run()
+    for tag in (date(2026, 2, 10), date(2026, 5, 1), date(2026, 12, 22), date(2026, 12, 24)):
+        app.date_input(key="tag").set_value(tag).run()
+        assert not app.exception and not app.error
+    app.date_input(key="tag").set_value(date(2026, 6, 21)).run()
+    abend = zahl(app.metric[2])
+    app.radio(key="ev_fall").set_value("Zu Hause (ab 12 Uhr)").run()
+    assert not app.exception and len(app.metric) == 8 and zahl(app.metric[2]) <= abend + 0.01
+    ertrag, eigen, verguetet, ohne = (zahl(m) for m in app.metric[4:])
+    assert eigen + verguetet + ohne == pytest.approx(ertrag, abs=0.2)

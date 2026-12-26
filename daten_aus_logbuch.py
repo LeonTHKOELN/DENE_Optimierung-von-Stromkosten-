@@ -2,7 +2,7 @@
 
 Aufruf:  python daten_aus_logbuch.py "Pfad/zu/Daten-Logbuch_8.xlsx"
 
-Schreibt fünf CSV-Dateien in ``daten/``. Das Logbuch bleibt unverändert. Die Datei muss einmal in
+Schreibt sieben CSV-Dateien in ``daten/``. Das Logbuch bleibt unverändert. Die Datei muss einmal in
 Excel gespeichert worden sein, damit die Ergebnisse der Formeln darin stehen.
 """
 from __future__ import annotations
@@ -89,6 +89,29 @@ def nutzung(mappe: pd.ExcelFile) -> pd.DataFrame:
                          for spalte, name in {1: "Waschmaschine", 2: "Wäschetrockner", 3: "Spülmaschine"}.items()])
 
 
+def pv_strahlung(mappe: pd.ExcelFile) -> pd.DataFrame:
+    """Strahlung auf die Modulfläche in W/m² (Spalte K). Die Uhrzeit gilt im Logbuch schon ab Stundenbeginn."""
+    df = pd.read_excel(mappe, f"Wetter_Hameln_{JAHR}", header=None, skiprows=4, usecols="A,K")
+    zeit = pd.DatetimeIndex(pd.to_datetime(df.iloc[:, 0]).dt.round("s")).tz_localize("UTC").tz_convert("Europe/Berlin")
+    index = jahresindex(JAHR)
+    werte = pd.Series(pd.to_numeric(df.iloc[:, 1], errors="coerce").to_numpy(), index=zeit).reindex(index)
+    werte.iloc[:4] = 0.0             # 01.01. 00:00-01:00 Uhr fehlt (Blatt beginnt in UTC), Nacht
+    if werte.first_valid_index() is None or werte[:werte.last_valid_index()].isna().any():
+        raise SystemExit("Blatt Wetter: Lücken in der Strahlung (Spalte K).")
+    return pd.DataFrame({"ortszeit": _iso(index), "strahlung_w_m2": werte.round(2).to_numpy()})
+
+
+def pv_parameter(mappe: pd.ExcelFile) -> pd.DataFrame:
+    df = pd.read_excel(mappe, "PV_Anlage_SFH28", header=None, usecols="A:C").dropna(subset=[0]).drop_duplicates(0)
+    werte = df.set_index(0)
+    namen = {"anlagenleistung_kwp": "Anlagenleistung", "wechselrichter_kw": "Nennleistung Wechselrichter (AC)",
+             "anlagenwirkungsgrad": "Anlagenwirkungsgrad (Performance Ratio)",
+             "einspeiseverguetung_ct_kwh": "Einspeisevergütung"}
+    out = pd.DataFrame([{"parameter": k, "wert": float(werte.loc[v, 1]), "bezeichnung": v} for k, v in namen.items()])
+    _pruefe(out, "PV_Anlage_SFH28")
+    return out
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit(__doc__)
@@ -96,11 +119,13 @@ def main() -> None:
         # erst alles lesen und prüfen, dann schreiben
         d = {"sfh28_2026.csv": sfh28(mappe), "h25_skaliert.csv": h25(mappe),
              f"energy_charts_DE-LU_{JAHR}.csv": boersenpreise(mappe),
-             "geraeteprofile_deddiag_haus12.csv": geraeteprofile(mappe), "geraete_nutzung.csv": nutzung(mappe)}
+             "geraeteprofile_deddiag_haus12.csv": geraeteprofile(mappe), "geraete_nutzung.csv": nutzung(mappe),
+             "pv_strahlung_2026.csv": pv_strahlung(mappe), "pv_parameter.csv": pv_parameter(mappe)}
     d["sfh28_2026.csv"].to_csv(ZIEL / "sfh28_2026.csv", sep=";", index=False)
     d["h25_skaliert.csv"].to_csv(ZIEL / "h25_skaliert.csv")
     d[f"energy_charts_DE-LU_{JAHR}.csv"].to_csv(ZIEL / f"energy_charts_DE-LU_{JAHR}.csv", index=False, header=False)
-    for name in ("geraeteprofile_deddiag_haus12.csv", "geraete_nutzung.csv"):
+    for name in ("geraeteprofile_deddiag_haus12.csv", "geraete_nutzung.csv", "pv_strahlung_2026.csv",
+                 "pv_parameter.csv"):
         d[name].to_csv(ZIEL / name, sep=";", index=False)
     print("Aktualisiert:", ", ".join(d))
 

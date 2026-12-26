@@ -1,0 +1,5 @@
+parameter;wert;bezeichnung
+anlagenleistung_kwp;7.2;Anlagenleistung
+wechselrichter_kw;6.0;Nennleistung Wechselrichter (AC)
+anlagenwirkungsgrad;0.84;Anlagenwirkungsgrad (Performance Ratio)
+einspeiseverguetung_ct_kwh;7.7;Einspeisevergütung
