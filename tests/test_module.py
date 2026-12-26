@@ -270,6 +270,9 @@ def test_app_tageskosten():
 
     app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=60).run()
     aufschlag = 15.9 * 0.02 * 1.19                              # 2 ct/kWh netto auf 15,9 kWh
+    assert app.number_input(key="f_Waschtrockner").value == 24
+    assert kosten(app)[2] == pytest.approx(3.90 + aufschlag, abs=0.01)      # Waschtrockner läuft Mi 02:15 statt Di 11:45
+    app.number_input(key="f_Waschtrockner").set_value(10.0).run()          # Kontrollwerte mit Fenster bis 18 Uhr
     fest, geplant, optimiert, _ = kosten(app)                  # 10.02.2026 mit Modul 3
     assert (fest, geplant, optimiert) == pytest.approx((5.93, 4.80 + aufschlag, 4.00 + aufschlag), abs=0.01)
     app.toggle(key="modul3").set_value(False).run()            # festes Netzentgelt

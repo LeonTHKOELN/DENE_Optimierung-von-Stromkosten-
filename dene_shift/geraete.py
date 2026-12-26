@@ -59,7 +59,7 @@ DATEI_PROFILE = Path(__file__).resolve().parents[1] / "daten" / "geraeteprofile_
 # Nutzungen pro Jahr und häufigste Startstunde: Daten-Logbuch, Blatt "Verbraucher_Startzeiten".
 # Die Starts aus ca. 320 Messtagen gelten als Jahreswert (Annahme der Gruppe).
 NUTZUNG = pd.read_csv(DATEI_PROFILE.with_name("geraete_nutzung.csv"), sep=";").set_index("geraet")
-FLEX_TAGSUEBER_H = 10.0                        # Waschtrockner: fertig bis 18:00 Uhr
+FLEX_WASCHTROCKNER_H = 24.0                    # Waschtrockner: fertig bis 24 h nach geplantem Start
 FLEX_SPUELEN_H = 23.0                          # Spülmaschine: fertig bis 07:00 Uhr am Folgetag
 
 
@@ -142,7 +142,7 @@ def _standard_geraete() -> dict[str, Geraet]:
                                  start["Wäschetrockner"]),
         # Nicht jede Wäsche wird getrocknet: So viele vollständige Durchgänge (Waschen + Trocknen) gibt es pro Jahr.
         "Waschtrockner": Geraet("Waschtrockner", _gemessen("waschen_trocknen_kw"), n["Wäschetrockner"],
-                                start["Waschmaschine"], FLEX_TAGSUEBER_H),
+                                start["Waschmaschine"], FLEX_WASCHTROCKNER_H),
         "Spülmaschine": Geraet("Spülmaschine", _gemessen("spuelen_kw"), n["Spülmaschine"], start["Spülmaschine"],
                                FLEX_SPUELEN_H),
         "E-Auto": eauto(),
