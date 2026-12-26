@@ -4,8 +4,8 @@ Brutto je Viertelstunde = (Börse + Lieferantenaufschlag + Netzentgelt + Stromst
 + Konzessionsabgabe + Aufschlag besondere Netznutzung + Offshore-Netzumlage + KWKG-Umlage)
 x (1 + Umsatzsteuer).
 
-Fixkosten (Grundpreis, Messstellenbetrieb, Modul-1-Pauschale) sind bewusst nicht enthalten:
-Sie hängen nicht vom Zeitpunkt des Verbrauchs ab und ändern die Ersparnis durch Verschieben nicht.
+Fixkosten sind hier nicht enthalten, weil sie nicht vom Zeitpunkt des Verbrauchs abhängen. Netz-Grundpreis
+und Modul-1-Pauschale rechnet ``tageskosten.py`` ein.
 
 Die Parameternamen entsprechen dem Blatt ``Tarif_Export`` im Daten-Logbuch.
 """
