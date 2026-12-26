@@ -15,6 +15,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
+import ansicht_jahr
 from dene_shift import auswertung as aw
 from dene_shift.geraete import (EAUTO_AKKU_KWH, EAUTO_KM_PRO_TAG, EAUTO_PMIN_3P_KW,
                                 EAUTO_SOC_MIN, STANDARD_GERAETE, Geraet, eauto, eauto_km_max, eauto_soc_ankunft)
@@ -61,8 +62,9 @@ def pv_profil() -> pd.Series:
 
 # ---------------------------------------------------------------- Einstellungen
 st.title("Stromkostenoptimierung im Privathaushalt")
-st.caption("Stromkosten eines Tages mit Festpreis und dynamischem Tarif, "
+st.caption("Stromkosten mit Festpreis und dynamischem Tarif, "
            "auf Wunsch mit steuerbaren Geräten, PV-Anlage und Batteriespeicher.")
+ansicht = st.radio("Ansicht", ["Einzelner Tag", "Ganzes Jahr"], horizontal=True, key="ansicht")
 
 
 def euro(ct: float, vorzeichen: bool = False) -> str:
@@ -196,6 +198,18 @@ abzug_kwh = geraete_kwh(haushaltsgeraete)
 faktor = restfaktor(haushaltsgeraete)
 haushalt_kw = sfh28["kw"] if basis == SFH28 else h25["kw"]
 kurzname = "SFH28" if basis == SFH28 else "H25"
+
+# ---------------------------------------------------------------- Jahresansicht
+if ansicht == "Ganzes Jahr":
+    if "tag" in st.session_state:                      # gewählten Tag für die Tagesansicht merken
+        st.session_state["tag"] = st.session_state["tag"]
+    optionen = dict(grenze_kw=grenze_kw, eauto_flexibel=eauto_flex, eauto_pmin_kw=pmin_ev, speicher=speicher)
+    if pv_an:
+        optionen |= dict(pv_kw=pv_profil(), verguetung_ct=einspeiseverguetung(boerse))
+    ansicht_jahr.zeige((TARIF, festpreis, basis, grenze_kw, eauto_flex, pv_an, speicher, tuple(geraete)),
+                       {m3: endkundenpreis(boerse, TARIF, m3)["brutto"] for m3 in (False, True)}, haushalt_kw * faktor,
+                       geraete, festpreis, optionen, modul3, FARBEN, dimm_an)
+    st.stop()
 
 # ---------------------------------------------------------------- Tagauswahl
 tag = st.date_input("Tag im Jahr 2026", value=date(JAHR, 2, 10), min_value=date(JAHR, 1, 1),

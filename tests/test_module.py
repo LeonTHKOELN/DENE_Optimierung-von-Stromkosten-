@@ -530,3 +530,82 @@ def test_app_zeitdiagramme_sind_deckungsgleich():
     zeit = [(la["xaxis"]["range"], la["xaxis"]["domain"], la["margin"]["l"], la["margin"]["r"]) for la in layouts
             if "Ortszeit" in str(la)]
     assert not app.exception and len(zeit) == 3 and all(z == zeit[0] for z in zeit)
+
+
+# ------------------------------------------------------------------ Jahresrechnung
+def test_jahr_geraetelaeufe_wie_logbuch():
+    from dene_shift.haushalt import geraete_kwh
+    from dene_shift.jahr import geraete_je_tag
+    G = STANDARD_GERAETE
+    for namen in (["Waschtrockner", "Spülmaschine"], ["Waschmaschine", "Trockner", "Spülmaschine"], ["Trockner"],
+                  ["Waschtrockner", "Waschmaschine", "Trockner"]):
+        plan = geraete_je_tag([G[n] for n in namen])
+        assert len(plan) == 365
+        assert sum(g.energie_kwh for tag in plan for g in tag) == pytest.approx(geraete_kwh(namen))
+    plan = geraete_je_tag([G["Waschmaschine"], G["Trockner"], G["E-Auto"]])
+    waschen, trocknen = ([any(g.name == n for g in tag) for tag in plan] for n in ("Waschmaschine", "Trockner"))
+    assert (sum(waschen), sum(trocknen)) == (204, 113)
+    assert all(w for w, t in zip(waschen, trocknen) if t)              # getrocknet wird nur an Waschtagen
+    assert all(any(g.name == "E-Auto" for g in tag) for tag in plan)
+
+
+@pytest.mark.parametrize("anlagen", [False, True])
+def test_jahr_gleich_tagesrechnung(anlagen):
+    """Die Summen je Tag stimmen mit der Tagesrechnung überein, und Optimieren kostet nie mehr."""
+    from dene_shift import auswertung as aw
+    from dene_shift.haushalt import lade_sfh28
+    from dene_shift.jahr import geraete_je_tag, jahreskosten, rechenbare_tage
+    from dene_shift.preise import lade_mitgeliefert
+    from dene_shift.pv import einspeiseverguetung, pv_leistung
+    from dene_shift.speicher import Speicher
+    from dene_shift.tageskosten import fixkosten_ct, kosten_dynamisch
+    boerse = lade_mitgeliefert(2026)[0]
+    preise = {m: endkundenpreis(boerse, Tarif(), m)["brutto"] for m in (False, True)}
+    tage = rechenbare_tage(preise[False])
+    assert len(tage) == 355 and tage[-1] == pd.Timestamp("2026-12-21")
+    geraete = [STANDARD_GERAETE[n] for n in ("Waschtrockner", "Spülmaschine", "E-Auto")]
+    basis = lade_sfh28()["kw"]
+    arg = dict(grenze_kw=30, eauto_flexibel=True, eauto_pmin_kw=4.14)
+    if anlagen:
+        arg |= dict(pv_kw=pv_leistung(), verguetung_ct=einspeiseverguetung(boerse), speicher=Speicher())
+    auswahl = tage[40:300:65]
+    j = jahreskosten(preise, basis, geraete, 37.3, arg, tage=auswahl)
+    k = j.kosten
+    assert list(k.index) == auswahl and j.grenze_verletzt == 0
+    for m, name in ((False, "netz_fest"), (True, "modul3")):
+        assert (k[f"{name}_optimiert"] <= k[f"{name}_geplant"] + 0.05).all()
+    assert (k["fest_optimiert"] <= k["fest_geplant"] + 0.05).all()
+    t = auswahl[1]
+    e = aw.tag_konkret(preise[True], basis, geraete_je_tag(geraete)[t.day_of_year - 1], t, **arg)
+    assert k.loc[t, "modul3_optimiert"] == pytest.approx(sum(kosten_dynamisch(e, t, True, fixkosten_ct(True)).values()), abs=0.05)
+    if not anlagen:                          # ohne PV und Speicher ist die Ersparnis genau die Summe der Geräte
+        assert j.geraete["modul3"].sum(axis=1).to_numpy() == pytest.approx((k["modul3_geplant"] - k["modul3_optimiert"]).to_numpy())
+
+
+def test_app_jahresansicht(monkeypatch):
+    from pathlib import Path
+    from streamlit.testing.v1 import AppTest
+    import ansicht_jahr
+    alle = ansicht_jahr.rechenbare_tage
+    monkeypatch.setattr(ansicht_jahr, "rechenbare_tage", lambda p: alle(p)[::60])
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=60).run()
+    app.radio(key="ansicht").set_value("Ganzes Jahr")
+    for g in ("Spülmaschine", "E-Auto"):
+        app.checkbox(key=f"a_{g}").check()
+    app.run()
+    assert not app.exception and not app.metric
+    app.button(key="jahr_start").click().run()
+
+    def werte():
+        assert not app.exception
+        return [float(m.value.split()[0].replace(".", "")) for m in app.metric]
+
+    w = werte()
+    assert [m.label for m in app.metric] == ["Gesamt", "Dynamischer Stromtarif", "Netzentgelt Modul 3", "Lastverschiebung"]
+    assert w[0] == pytest.approx(sum(w[1:]), abs=2) and w[3] > 0
+    app.toggle(key="modul3").set_value(False).run()          # ohne neue Rechnung umschaltbar
+    assert len(werte()) == 3
+    app.toggle(key="pv_an").set_value(True).run()            # andere Einstellung: neu rechnen
+    assert not app.exception and not app.metric
+    app.button(key="jahr_start").click().run()
+    assert len(werte()) == 4 and app.metric[1].label == "PV-Anlage"

@@ -2,7 +2,7 @@
 
 Streamlit-App: Für einen gewählten Tag vergleicht sie die Stromkosten des ganzen Haushalts beim Festpreis und beim
 dynamischen Tarif (festes Netzentgelt oder § 14a Modul 3) und zeigt, wie viel das Verschieben von Waschtrockner,
-Spülmaschine und E-Auto zusätzlich spart, auf Wunsch mit PV-Anlage.
+Spülmaschine und E-Auto zusätzlich spart, auf Wunsch mit PV-Anlage. Eine zweite Ansicht rechnet das ganze Jahr.
 
 ## Installation und Start
 
@@ -26,7 +26,9 @@ Später genügen `source .venv/bin/activate` und die letzte Zeile. Tests: `pytho
   geplantem Start und „fertig in max. h“ (Flexibilitätsfenster).
   - „Preise anpassen“: Festpreis, Lieferantenaufschlag, Stromsteuer 2027
   - „Haushalt und Netzanschluss“: Haushaltslast (SFH28 oder H25), Hausanschluss, § 14a-Dimmung
-- **Hauptseite:** Jeder Tag im Jahr 2026 ist wählbar. Darunter stehen:
+- **Ansicht „Ganzes Jahr“:** Ersparnis durch Stromtarif, Netzentgelt (Modul 3) und Lastverschiebung über alle Tage mit
+  Börsenpreisen, Kosten je Tarif, Ersparnis je Monat und je Gerät. Start über „Jahr berechnen“ (20 Sekunden bis 2 Minuten).
+- **Ansicht „Einzelner Tag“:** Jeder Tag im Jahr 2026 ist wählbar. Darunter stehen:
   - Tageskosten des ganzen Haushalts: Festpreis, dynamisch wie geplant, dynamisch optimiert, Ø Preis;
     mit PV-Anlage zusätzlich der Festpreis ohne PV und der Festpreis wie geplant. Verglichen wird geplant mit geplant und
     optimiert mit optimiert
@@ -104,12 +106,21 @@ Energiebilanz je Viertelstunde: **Haushalt + Geräte + Laden − PV − Entladen
 - Mit PV oder Speicher endet die Suche nach 5 s mit der besten gefundenen Lösung. Das betrifft nur wenige Tage.
 - Werte in `daten/speicher_parameter.csv`. Sie kommen noch nicht automatisch aus dem Excel-Logbuch.
 
+### Jahresrechnung
+
+- Zeitraum: Tage mit Börsenpreisen für den Tag und den Folgetag, 01.01. bis 21.12.2026 (355 Tage).
+- Die Geräte laufen nicht täglich, sondern 204-mal (Waschen), 113-mal (Trocknen) und 238-mal (Spülen) im Jahr, gleichmäßig verteilt.
+  Der Waschtrockner läuft an 113 Tagen mit und an 91 Tagen ohne Trocknen. Das E-Auto lädt täglich.
+- Zerlegung der Ersparnis: Festpreis → (PV/Speicher) → dynamischer Tarif mit festem Netzentgelt → Modul 3 → Verschieben. Die Anteile
+  hängen von dieser Reihenfolge ab, die Summe nicht.
+- Jeder Tag wird für sich geplant. Die § 14a-Dimmung ist nicht enthalten.
+
 ### Grenzen des Modells
 
 - Preise im Fenster gelten als bekannt. Tatsächlich stehen die Preise des Folgetags erst gegen 13 Uhr fest.
 - Haushaltsgeräte laufen am Stück und werden nur nach hinten verschoben, nie vor den geplanten Start. Das E-Auto kann in
   Etappen laden.
-- Beim Start ist kein Gerät ausgewählt. Ein ausgewähltes Gerät läuft am gewählten Tag genau einmal. Tageswerte lassen sich nicht einfach auf das Jahr hochrechnen.
+- Beim Start ist kein Gerät ausgewählt. Ein ausgewähltes Gerät läuft am gewählten Tag genau einmal. Tageswerte lassen sich nicht einfach auf das Jahr hochrechnen, dafür gibt es die Jahresansicht.
 - Waschmaschine und Trockner werden unabhängig voneinander geplant. Für die feste Reihenfolge den Waschtrockner wählen.
 - Der Lieferantenaufschlag ist eine Annahme: 2 ct/kWh netto (2,38 brutto), in der Seitenleiste änderbar. Grundpreis des Lieferanten und
   Messstellenbetrieb fehlen. Der dynamische Tarif wirkt dadurch etwas zu günstig.
@@ -124,6 +135,7 @@ Energiebilanz je Viertelstunde: **Haushalt + Geräte + Laden − PV − Entladen
 ## Dateien
 
 - `app.py` – Oberfläche
+- `ansicht_jahr.py` – Oberfläche der Jahresansicht
 - `daten_aus_logbuch.py` – Daten aus dem Excel-Logbuch übernehmen
 - `dene_shift/haushalt.py` – Haushaltslast SFH28 und Abzug der Geräte
 - `dene_shift/slp.py` – H25-Profil (Feiertage NRW, Sommerzeit)
@@ -135,6 +147,7 @@ Energiebilanz je Viertelstunde: **Haushalt + Geräte + Laden − PV − Entladen
 - `dene_shift/netz.py` – Hausanschluss, Mindestleistung und Dimmung nach § 14a
 - `dene_shift/optimierung.py` – MILP für alle Geräte gemeinsam (Leistungsgrenzen, E-Auto)
 - `dene_shift/auswertung.py` – Tagesanalyse der Geräte
+- `dene_shift/jahr.py` – Jahresrechnung, Verteilung der Geräteläufe
 - `dene_shift/tageskosten.py` – Tageskosten des ganzen Haushalts je Tarif, Fixkosten
 - `daten/parameter_eauto_netz.csv` – Parameter mit Quellen
 - `daten/` – SFH28 2026, H25, Geräteprofile, Nutzungen, Börsenpreise 2026 (bis 22.12.), Strahlung (bis 23.12.),
