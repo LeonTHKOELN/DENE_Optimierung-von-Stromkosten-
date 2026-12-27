@@ -278,36 +278,29 @@ k_fest, k_opt = summe[FEST], summe[DYN]
 
 st.markdown(f"**Tageskosten des ganzen Haushalts** ({kwh_tag:.1f} kWh, davon {energie[HAUSHALT]:.1f} kWh "
             .replace(".", ",") + f"{'Restlast' if geraete else 'Haushaltslast'} {kurzname})")
-mit_ref = pv_an and aktiv              # nur mit PV hängen die Kosten beim Festpreis von der Uhrzeit ab
-schnitt = f"{k_opt / kwh_tag:.1f} ct/kWh".replace(".", ",")
-schnitt_fest = f"{k_fest / kwh_tag:.1f} ct/kWh".replace(".", ",")
-hilfe_fest = (f"{kwh_tag:.1f} kWh × {festpreis:.1f} ct/kWh".replace(".", ","))
+hilfe_fest = f"{kwh_tag:.1f} kWh × {festpreis:.1f} ct/kWh".replace(".", ",")
 hilfe_pv = (", abzüglich PV-Eigenverbrauch" + (", Speicherstrom" if speicher else "") + " und Einspeiseerlös") if pv_an else ""
+hilfe_minus = " Ein Minus heißt: Der Tag bringt Geld ein."
 
-
-def ggue(name: str, basis: str, text: str) -> str:
-    return f"{euro(summe[name] - summe[basis], True)} ggü. {text}"
-
-
-# (Name, Vergleich, Hilfe). Geplant wird mit geplant verglichen, optimiert mit optimiert.
-kacheln = []
+# Oben nur das Ergebnis: ein Satz und höchstens drei Kacheln. Alle Werte stehen im Bereich darunter.
+abstand = k_opt - k_fest
+if abs(abstand) < 0.5:
+    st.markdown("#### An diesem Tag kosten beide Tarife gleich viel.")
+else:
+    st.markdown(f"#### An diesem Tag ist der {'Festpreis' if abstand > 0 else 'dynamische Tarif'} um {euro(abs(abstand))} günstiger.")
+kacheln = [("Festpreis", FEST, f"mit {ANLAGEN}" if pv_an else "", hilfe_fest + hilfe_pv + "." + hilfe_minus),
+           ("Dynamischer Tarif", DYN, f"mit {ANLAGEN}" if ANLAGEN else "",
+            "Netzstrom zum Preis der jeweiligen Viertelstunde plus Fixkosten" + hilfe_pv + "." + hilfe_minus)]
 if pv_an:
-    kacheln.append((OHNE_PV, "Vergleich ohne Anlage", hilfe_fest))
-if mit_ref:
-    kacheln.append((FEST_REF, ggue(FEST_REF, OHNE_PV, f"ohne {ANLAGEN}"), hilfe_fest + hilfe_pv))
-kacheln.append((FEST, ggue(FEST, OHNE_PV, f"ohne {ANLAGEN}") if pv_an else None, hilfe_fest + hilfe_pv))
+    kacheln.insert(0, (OHNE_PV.replace("Festpreis ohne", "Ohne"), OHNE_PV, "Festpreis, zum Vergleich", hilfe_fest + "."))
+for spalte, (titel, name, zusatz, hilfe) in zip(st.columns(len(kacheln)), kacheln):
+    spalte.metric(titel, euro(summe[name]), help=hilfe)
+    if zusatz:
+        spalte.caption(zusatz)
 if aktiv:
-    kacheln.append((DYN_REF, ggue(DYN_REF, FEST_REF if mit_ref else FEST, "Festpreis" + (" geplant" if mit_ref else "")), None))
-kacheln.append((DYN, ggue(DYN, FEST, "Festpreis" + (" optimiert" if mit_ref else MIT if pv_an else "")), None))
-hilfe_schnitt = ("Tageskosten geteilt durch Tagesverbrauch, inklusive Fixkosten"
-                 + (", PV-Eigenverbrauch und Einspeiseerlös" if pv_an else "") + (", Speicher" if speicher else ""))
-# Mit PV und etwas zu planen: Festpreis in der ersten, dynamischer Tarif in der zweiten Zeile
-spalten = [*st.columns(3), *st.columns(3)] if mit_ref else st.columns(len(kacheln) + 1)
-for spalte, (name, delta, hilfe) in zip(spalten, kacheln):
-    spalte.metric(name, euro(summe[name]), delta, help=hilfe, delta_arrow="off",
-                  delta_color="off" if name == OHNE_PV else "inverse")
-spalten[-1].metric(f"Ø Preis dynamisch{MIT}" + (", optimiert" if aktiv else ""), schnitt,
-                   f"Festpreis{MIT if pv_an else ''} {schnitt_fest}", delta_color="off", delta_arrow="off", help=hilfe_schnitt)
+    spart_dyn = euro(max(summe[DYN_REF] - k_opt, 0))
+    spart_fest = f"beim Festpreis {euro(max(summe[FEST_REF] - k_fest, 0))} und " if pv_an else ""
+    st.caption(f"Gezeigt ist der optimierte Betrieb. Gegenüber „wie geplant“ spart er {spart_fest}beim dynamischen Tarif {spart_dyn}.")
 
 # Ein Balken je Tarif, zusammengesetzt aus Haushaltslast, Geräten und Fixkosten
 balken = go.Figure()
@@ -336,6 +329,10 @@ balken.update_yaxes(autorange="reversed")
 balken.update_xaxes(title_text="Stromkosten des Tages in €" + ("" if ANLAGEN else ", gestrichelt: Festpreis"), rangemode="tozero")
 with st.expander("Kosten je Verbraucher und Tarif", expanded=False):
     st.plotly_chart(balken, width="stretch", key="fig_tarife")
+    st.dataframe(pd.DataFrame([{"Tarif": name, "Tageskosten": euro(k), "Ø Preis": f"{k / kwh_tag:.1f} ct/kWh".replace(".", ",")}
+                               for name, k in summe.items()]), hide_index=True, width="stretch")
+    st.caption("Ø Preis: Tageskosten geteilt durch Tagesverbrauch, einschließlich aller Fixkosten"
+               + (" und Abzüge." if ANLAGEN else "."))
 
 # ---------------------------------------------------------------- Preisbestandteile
 tag_d = preis_df.loc[str(tag)]

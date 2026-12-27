@@ -236,6 +236,12 @@ def test_h25_wie_logbuch():
     assert slp.loc["2026-01-10", "kwh"].to_numpy() == pytest.approx(lade_h25()[(1, "SA")], rel=1e-3)
 
 
+def _tarife(app):
+    """Tageskosten in € je Tarif aus der Tabelle „Kosten je Verbraucher und Tarif“."""
+    tabelle = next(d.value for d in app.dataframe if "Tageskosten" in d.value.columns)
+    return {n: float(k.split()[0].replace(",", ".")) for n, k in zip(tabelle["Tarif"], tabelle["Tageskosten"])}
+
+
 def _app(geraete=()):
     from pathlib import Path
     from streamlit.testing.v1 import AppTest
@@ -251,7 +257,7 @@ def _app_mit_geraeten():
 
 def test_app_startet_ohne_geraete():
     app = _app()
-    assert not app.exception and not app.error and len(app.metric) == 3
+    assert not app.exception and not app.error and [m.label for m in app.metric] == ["Festpreis", "Dynamischer Tarif"]
     assert not any(app.checkbox(key=f"a_{name}").value for name in STANDARD_GERAETE)
     app.toggle(key="pv_an").set_value(True).run()
     assert not app.exception and not app.error
@@ -282,15 +288,15 @@ def test_tageskosten_handrechnung():
 def test_app_tageskosten():
 
     def kosten(app):
-        assert not app.exception and len(app.metric) == 4
-        return [float(m.value.split()[0].replace(",", ".")) for m in app.metric]
+        assert not app.exception and len(app.metric) == 2
+        return list(_tarife(app).values())
 
     app = _app_mit_geraeten()
     aufschlag = 15.9 * 0.02 * 1.19                              # 2 ct/kWh netto auf 15,9 kWh
     assert app.number_input(key="f_Waschtrockner").value == 24
     assert kosten(app)[2] == pytest.approx(3.90 + aufschlag, abs=0.01)      # Waschtrockner läuft Mi 02:15 statt Di 11:45
     app.number_input(key="f_Waschtrockner").set_value(10.0).run()          # Kontrollwerte mit Fenster bis 18 Uhr
-    fest, geplant, optimiert, _ = kosten(app)                  # 10.02.2026 mit Modul 3
+    fest, geplant, optimiert = kosten(app)                  # 10.02.2026 mit Modul 3
     assert (fest, geplant, optimiert) == pytest.approx((5.93, 4.80 + aufschlag, 4.00 + aufschlag), abs=0.01)
     app.toggle(key="modul3").set_value(False).run()            # festes Netzentgelt
     assert kosten(app)[:3] == pytest.approx([5.93, 4.90 + aufschlag, 4.49 + aufschlag], abs=0.01)
@@ -346,7 +352,7 @@ def test_pv_tageskosten_stimmen_mit_netzbilanz(tag, ankunft):
     from dene_shift.haushalt import lade_sfh28
     from dene_shift.preise import lade_mitgeliefert
     from dene_shift.pv import einspeiseverguetung, pv_leistung
-    from dene_shift.tageskosten import kosten_dynamisch, restwert_ct
+    from dene_shift.tageskosten import kosten_dynamisch
     boerse = lade_mitgeliefert(2026)[0]
     preis = endkundenpreis(boerse, Tarif(), True)["brutto"]
     geraete = [STANDARD_GERAETE["Waschtrockner"], STANDARD_GERAETE["Spülmaschine"],
@@ -397,14 +403,18 @@ def test_app_mit_pv():
         app.date_input(key="tag").set_value(tag).run()
         assert not app.exception and not app.error
     app.date_input(key="tag").set_value(date(2026, 6, 21)).run()
-    assert [m.label for m in app.metric[:5]] == ["Festpreis ohne PV", "Festpreis mit PV, wie geplant",
-                                                 "Festpreis mit PV, optimiert", "Dynamisch mit PV, wie geplant",
-                                                 "Dynamisch mit PV, optimiert"]
-    assert zahl(app.metric[2]) <= zahl(app.metric[1]) + 0.01 and zahl(app.metric[4]) <= zahl(app.metric[3]) + 0.01
-    abend = zahl(app.metric[4])
+    assert [m.label for m in app.metric[:3]] == ["Ohne PV", "Festpreis", "Dynamischer Tarif"]
+    k = _tarife(app)
+    assert list(k) == ["Festpreis ohne PV", "Festpreis mit PV, wie geplant", "Festpreis mit PV, optimiert",
+                       "Dynamisch mit PV, wie geplant", "Dynamisch mit PV, optimiert"]
+    assert k["Festpreis mit PV, optimiert"] <= k["Festpreis mit PV, wie geplant"] + 0.01
+    assert k["Dynamisch mit PV, optimiert"] <= k["Dynamisch mit PV, wie geplant"] + 0.01
+    assert [zahl(m) for m in app.metric[:3]] == [k[n] for n in ("Festpreis ohne PV", "Festpreis mit PV, optimiert",
+                                                                "Dynamisch mit PV, optimiert")]
+    abend = zahl(app.metric[2])
     app.time_input(key="s_E-Auto").set_value(time(12, 0)).run()    # Auto steht ab mittags zu Hause
-    assert not app.exception and len(app.metric) == 10 and zahl(app.metric[4]) <= abend + 0.01
-    ertrag, eigen, verguetet, ohne = (zahl(m) for m in app.metric[6:])
+    assert not app.exception and len(app.metric) == 7 and zahl(app.metric[2]) <= abend + 0.01
+    ertrag, eigen, verguetet, ohne = (zahl(m) for m in app.metric[3:])
     ohne_pv = zahl(app.metric[0])                               # muss dem Festpreis bei ausgeschalteter PV entsprechen
     app.toggle(key="pv_an").set_value(False).run()
     assert app.metric[0].label == "Festpreis" and zahl(app.metric[0]) == ohne_pv
@@ -513,12 +523,13 @@ def test_app_mit_speicher():
     fest = app.metric[0].value
     app.toggle(key="speicher_an").set_value(True).run()
     assert not app.exception and app.checkbox(key="netzladen").value is False
-    assert app.metric[1].label == "Dynamisch" and "Ohne PV-Anlage" in app.info[0].value      # Speicher bleibt aus
+    assert list(_tarife(app)) == ["Festpreis", "Dynamisch"] and "Ohne PV-Anlage" in app.info[0].value      # Speicher bleibt aus
     app.checkbox(key="netzladen").set_value(True).run()
     assert not app.exception and app.metric[0].label == "Festpreis" and app.metric[0].value == fest
-    assert app.metric[2].label == "Dynamisch mit Speicher, optimiert"
+    assert "Dynamisch mit Speicher, optimiert" in _tarife(app)
     app.toggle(key="pv_an").set_value(True).run()
-    assert not app.exception and app.metric[4].label == "Dynamisch mit PV + Speicher, optimiert"
+    assert not app.exception and app.metric[0].label == "Ohne PV und Speicher"
+    assert "Dynamisch mit PV + Speicher, optimiert" in _tarife(app)
     app.number_input(key="speicher_kwh").set_value(5.0).run()
     app.checkbox(key="a_E-Auto").set_value(True).run()
     app.checkbox(key="dimm_an").set_value(True).run()
