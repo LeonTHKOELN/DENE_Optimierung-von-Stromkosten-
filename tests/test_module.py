@@ -633,7 +633,7 @@ def test_speicher_hebt_solarstrom_fuer_den_folgetag_auf():
     from datetime import date
     for schalter in ("pv_an", "speicher_an"):
         app.toggle(key=schalter).set_value(True)
-    app.date_input(key="tag").set_value(date(2026, 10, 8)).run()               # sonnig, der 09.10. ist trüb
+    app.date_input(key="tag").set_value(date(2026, 2, 10)).run()               # sonnig, die Tage davor waren trüb
     assert not app.exception
     kacheln = {m.label: float(m.value.split()[0].replace(",", ".")) for m in app.metric}
     assert kacheln["Geladen aus PV"] > 4 and kacheln["Ladestand um 24 Uhr"] > 3
@@ -722,3 +722,34 @@ def test_letzter_preistag_mit_startwert():
     e = tag_konkret(k.preis, k.last_kw, k.geraete(t), t, vortag=k.start(t), **k.optionen)
     assert e.speicherwert_ct[1] > 10
     assert all(np.isfinite(sum(kosten_dynamisch(e, t, o, 0).values())) for o in (False, True))
+
+
+def test_wetter_nur_24_stunden_bekannt():
+    """Der Plan für einen Tag darf nicht vom tatsächlichen Ertrag des Folgetags abhängen."""
+    from dene_shift.pv import erwartung_folgetag
+    t = pd.Timestamp("2026-05-08")
+    plaene = []
+    for faktor in (0.0, 1.0):
+        k = _kette(["Spülmaschine", "E-Auto"], t)
+        pv = k.optionen["pv_kw"].copy()
+        pv[pv.index.date > t.date()] *= faktor
+        k.optionen["pv_kw"] = pv
+        plaene.append(k.rechne_tag(t))
+    a, b = plaene
+    assert a.speicher_opt.ladestand_kwh == pytest.approx(b.speicher_opt.ladestand_kwh)
+    assert all(a.lastgang_kw(True)[n] == pytest.approx(b.lastgang_kw(True)[n]) for n in a.lastgang_kw(True))
+    # Erwartung = Durchschnitt der letzten sieben Tage zur selben Uhrzeit, auch am 01.01. und bei Zeitumstellung
+    mittag = [pv[pd.Timestamp(f"2026-05-{d:02d} 12:00", tz=pv.index.tz)] for d in range(2, 9)]
+    assert a.pv_plan_kw[96 + 48] == pytest.approx(np.mean(mittag))
+    for tag, n in (("2026-01-01", 96), ("2026-03-28", 92), ("2026-10-24", 100)):
+        assert len(erwartung_folgetag(pv, pd.Timestamp(tag))) == n
+
+
+def test_ohne_speicher_wird_mit_echtem_ertrag_abgerechnet():
+    from dene_shift.auswertung import tag_konkret
+    t = pd.Timestamp("2026-05-08")
+    k = _kette(["Waschmaschine"], t, speicher=None)
+    e = tag_konkret(k.preis, k.last_kw, k.geraete(t), t, **k.optionen)
+    echt = k.optionen["pv_kw"][e.index].to_numpy()
+    assert e.pv_kw == pytest.approx(echt) and np.abs(e.pv_plan_kw - echt)[96:].max() > 0.5
+    assert e.pv_plan_kw[:96] == pytest.approx(echt[:96])

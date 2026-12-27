@@ -6,7 +6,8 @@ und ``PV_Anlage_SFH28`` (Parameter), exportiert nach ``daten/pv_strahlung_2026.c
 
     P_PV = Anlagenleistung x Strahlung / 1000 x Anlagenwirkungsgrad, höchstens Nennleistung Wechselrichter
 
-Der Ertrag gilt als bekannt (perfekte Voraussicht), wie die Börsenpreise. Die Einspeisegrenze (7,2 kW) liegt
+Geplant wird mit einer Wettervorhersage für 24 Stunden: Der Ertrag des gewählten Tages gilt als bekannt, für den
+Folgetag gilt eine Erwartung (``erwartung_folgetag``). Die Einspeisegrenze (7,2 kW) liegt
 über der Wechselrichterleistung (6 kW) und wirkt deshalb nie. Abgeregelt wird nur bei negativem Endpreis,
 siehe ``abregeln``.
 """
@@ -50,3 +51,19 @@ def abregeln(pv_kw: np.ndarray, preis_ct: np.ndarray) -> np.ndarray:
     dann bezahlten Bezug verdrängen. Bei Preisen ab 0 ist Eigenverbrauch oder Einspeisung nie schlechter.
     """
     return np.where(preis_ct < 0, 0.0, pv_kw)
+
+
+ERWARTUNG_TAGE = 7
+
+
+def erwartung_folgetag(pv_kw: pd.Series, tag: pd.Timestamp) -> np.ndarray:
+    """PV-Leistung des Folgetags, wie sie am ``tag`` um 0 Uhr erwartet wird.
+
+    Die Wettervorhersage reicht 24 Stunden, also bis zum Ende von ``tag``. Für den Folgetag gilt je Uhrzeit der
+    Durchschnitt der letzten sieben Tage (``tag`` und die sechs Tage davor).
+    """
+    tag = pd.Timestamp(tag)
+    datum = np.asarray(pv_kw.index.date)
+    bekannt = pv_kw[(datum > (tag - pd.Timedelta(days=ERWARTUNG_TAGE)).date()) & (datum <= tag.date())]
+    morgen = pv_kw.index[datum == (tag + pd.Timedelta(days=1)).date()]
+    return np.nan_to_num(bekannt.groupby(bekannt.index.time).mean().reindex(morgen.time).to_numpy(dtype=float))

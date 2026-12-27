@@ -142,7 +142,9 @@ Energiebilanz je Viertelstunde: **Haushalt + Geräte + Laden − PV − Entladen
 - Der Schalter „Stromsteuer 2027“ wirkt nur auf den dynamischen Tarif.
 - Modul 1 und 3 setzen eine steuerbare Verbrauchseinrichtung voraus (Wallbox). Für Waschen und Spülen gilt Modul 3 nur bei
   gemeinsamem Zähler mit der Wallbox.
-- Der PV-Ertrag gilt als bekannt, real gäbe es nur eine Vorhersage. Anschaffungskosten der PV-Anlage sind nicht enthalten.
+- Die Wettervorhersage reicht 24 Stunden: Der PV-Ertrag ist um 0 Uhr nur für den gewählten Tag bekannt. Für den Folgetag gilt je Uhrzeit
+  der Durchschnitt der letzten sieben Tage. Die Vorhersage für den gewählten Tag gilt als fehlerfrei. Börsenpreise und
+  Haushaltslast sind weiterhin für beide Tage bekannt. Anschaffungskosten der PV-Anlage sind nicht enthalten.
 - Wärmepumpe und Heizstab sind noch nicht enthalten.
 
 ## Dateien

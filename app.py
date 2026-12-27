@@ -440,7 +440,11 @@ if speicher:
 fig.add_scatter(x=x, y=erg.basis_kw(False) + sum(last_ref.values()), name="wie geplant",
                 line=dict(color="#222", dash="dash", width=1.5, shape="hv"), row=2, col=1)
 if pv_an:
-    fig.add_scatter(x=x, y=erg.pv_kw, name="PV-Leistung", line=dict(color=PV_FARBE, width=2, shape="hv"), row=2, col=1)
+    n_heute = int((erg.index.date == tag).sum())       # Wetter ist nur für 24 Stunden bekannt
+    fig.add_scatter(x=x[:n_heute], y=erg.pv_plan_kw[:n_heute], name="PV-Leistung", line=dict(color=PV_FARBE, width=2, shape="hv"),
+                    row=2, col=1)
+    fig.add_scatter(x=x[n_heute:], y=erg.pv_plan_kw[n_heute:], name="PV-Leistung Folgetag (erwartet)",
+                    line=dict(color=PV_FARBE, width=2, dash="dot", shape="hv"), row=2, col=1)
 # Leistungsgrenze nur einzeichnen, wenn der Netzbezug sie überschreitet (wie geplant oder optimiert)
 bezug_max = max(erg.netz_kw(o)[0].max() for o in (False, True))
 if grenze_kw is not None and bezug_max > grenze_kw + 1e-3:
@@ -480,7 +484,10 @@ if pv_an:
     st.subheader("PV-Anlage: Eigenverbrauch und Einspeisung")
     st.caption("Solarstrom deckt in jeder Viertelstunde zuerst den Verbrauch im Haus. "
                + ("Der Überschuss lädt den Speicher, der Rest geht ins Netz. " if speicher else "Nur der Überschuss geht ins Netz. ")
-               + "Dargestellt für den dynamischen Tarif" + (", optimiert." if aktiv else "."))
+               + "Dargestellt für den dynamischen Tarif" + (", optimiert." if aktiv else ".")
+               + " Die Wettervorhersage reicht 24 Stunden. "
+               + ("Am Folgetag ist der erwartete Ertrag gezeigt (Durchschnitt der letzten sieben Tage)." if speicher else
+                  "Am Folgetag ist hier der tatsächliche Ertrag gezeigt, geplant wird mit dem Durchschnitt der letzten sieben Tage."))
     heute = np.asarray(erg.index.date == tag)
     ertrag = erg.pv_kw[heute].sum() / 4
     last_heute = erg.basis_kw(True) + sum(last_opt.values())
@@ -603,8 +610,10 @@ with st.expander("So wird gerechnet"):
   {WECHSELRICHTER_KW:.0f} kW (Open-Meteo 2026). In jeder Viertelstunde gilt: Haushalt + Geräte − PV = Netzbezug − Einspeisung. PV-Strom deckt immer
   zuerst den Verbrauch im Haus. Die Optimierung entscheidet, wann die Geräte laufen, und damit auch, wie viel selbst verbraucht wird.
   Ist sogar der Endpreis negativ, regelt sie die Anlage ab, weil Netzbezug dann bezahlt wird (nur im optimierten Betrieb).
-  Vergütung {VERGUETUNG_CT:.1f} ct/kWh, bei negativem Börsenpreis 0. Der Festpreis wird mit PV ebenfalls optimiert. Der Ertrag gilt als
-  bekannt, die Ersparnis ist also eine Obergrenze. Anschaffungskosten sind nicht enthalten.
+  Vergütung {VERGUETUNG_CT:.1f} ct/kWh, bei negativem Börsenpreis 0. Der Festpreis wird mit PV ebenfalls optimiert. Anschaffungskosten sind nicht enthalten.
+- **Wettervorhersage:** Sie reicht 24 Stunden. Der Rechner plant um 0 Uhr und kennt den PV-Ertrag nur für den gewählten Tag. Für den Folgetag
+  erwartet er je Uhrzeit den Durchschnitt der letzten sieben Tage. Mit Speicher wird am nächsten Tag mit dem dann bekannten Wetter neu geplant.
+  Die Vorhersage für den gewählten Tag gilt als fehlerfrei, die Ersparnis ist also eher zu hoch.
 - **Batteriespeicher** (wenn eingeschaltet): {KAPAZITAET_KWH:g} kWh nutzbar, 0,5 kW je kWh, Wirkungsgrad {WIRKUNGSGRAD_GESAMT:.0%} für Laden und
   Entladen zusammen. Er lädt nur PV-Überschuss. „Wie geplant“ entlädt er, sobald das Haus Strom braucht, optimiert dann, wenn es am
   meisten spart. Mit „Auch aus dem Netz laden“ darf die Optimierung auch billigen Netzstrom laden, außer während einer § 14a-Dimmung. Er speist nichts ein. Die Tage sind verkettet: Am 01.01. ist er

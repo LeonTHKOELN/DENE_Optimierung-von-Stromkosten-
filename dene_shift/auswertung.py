@@ -15,7 +15,7 @@ import pandas as pd
 
 from .geraete import DT_H, Geraet, Verschiebung, bester_start, laden_sofort, lastgang, zeit_zu_slot
 from .optimierung import Fenster, optimiere
-from .pv import abregeln
+from .pv import abregeln, erwartung_folgetag
 from .speicher import Fahrplan, Speicher, eigenverbrauch
 
 SLOTS_TAG = 96
@@ -58,6 +58,7 @@ class TagesErgebnis:
     speicherwert_ct: tuple[float, float] = (0.0, 0.0)  # Wert je kWh Ladestand um 0 Uhr und um 24 Uhr
     lastwert_ct: np.ndarray | None = None              # Kosten einer zusätzlichen kWh Last, mit Speicher
 
+    pv_plan_kw: np.ndarray | None = None               # Ertrag, mit dem geplant wurde: Folgetag ist eine Erwartung
     vortag_kw: tuple[np.ndarray, np.ndarray] | None = None   # Geräte vom Vortag (wie geplant, optimiert), nur verkettet
 
     def basis_kw(self, optimiert: bool) -> np.ndarray:
@@ -105,7 +106,7 @@ def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet
                 eauto_pmin_kw: float = 0.0, steuve_grenze_kw: np.ndarray | None = None,
                 pv_kw: pd.Series | None = None, verguetung_ct: pd.Series | None = None,
                 speicher: Speicher | None = None, vortag: Uebertrag | None = None,
-                bewerten: bool = True) -> TagesErgebnis:
+                bewerten: bool = True, folgetag_bekannt: bool = False) -> TagesErgebnis:
     """Analyse für einen Kalendertag mit echten Preisen von Tag D und D+1.
 
     Optimiert wird immer mit dem gemeinsamen MILP (``optimierung.py``). Ist die Leistungsgrenze
@@ -118,6 +119,9 @@ def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet
     Deckel um den PV-Überschuss nach der Haushaltslast, weil nur der Netzbezug begrenzt ist.
 
     ``vortag`` (nur mit Speicher) gibt den Ladestand um 0 Uhr und Gerätelast vom Vortag vor, siehe ``kette.py``.
+    Die Planung kennt die PV-Leistung nur für ``tag``, für den Folgetag gilt ``pv.erwartung_folgetag``. Ohne Speicher
+    wird der Folgetag mit dem tatsächlichen Ertrag abgerechnet. Mit Speicher zählt nur ``tag``, der Folgetag wird am
+    nächsten Tag neu geplant. ``folgetag_bekannt=True`` rechnet zum Vergleich mit perfekter Vorhersage.
     ``bewerten=False`` spart die Berechnung der Schattenpreise.
     """
     idx = preis_brutto.index
@@ -131,12 +135,14 @@ def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet
     if vortag is not None and vortag.last_kw is not None:
         vortag_kw = tuple(np.concatenate([p, np.zeros(len(last))])[:len(last)] for p in vortag.last_kw)
     last_ref, last_opt = (last, last) if vortag_kw is None else (last + p for p in vortag_kw)
-    pv = pv_opt = verg = None
+    pv = pv_opt = pv_plan_opt = verg = None
     deckel_ref = deckel_opt = steuve_grenze_kw
     if pv_kw is not None:
-        pv = np.nan_to_num(pv_kw.to_numpy(dtype=float)[i0:i2])
+        pv = pv_echt = np.nan_to_num(pv_kw.to_numpy(dtype=float)[i0:i2])
+        if not folgetag_bekannt:
+            pv = np.concatenate([pv[:i1 - i0], erwartung_folgetag(pv_kw, tag)[:i2 - i1]])
         verg = np.nan_to_num(verguetung_ct.to_numpy(dtype=float)[i0:i2])
-        pv_opt = abregeln(pv, preis)
+        pv_opt = pv_plan_opt = abregeln(pv, preis)
         if steuve_grenze_kw is not None:
             deckel_ref, deckel_opt = (steuve_grenze_kw + np.maximum(p - l, 0) for p, l in ((pv, last_ref), (pv_opt, last_opt)))
     versch, fenster, ref_eauto = [], [], None
@@ -153,7 +159,9 @@ def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet
         versch.append(bester_start(preis, g, s, ende))
         fenster.append(Fenster(s, ende))
     erg = TagesErgebnis(idx[i0:i2], preis, last, versch, geraete, verfahren="MILP",
-                         ref_eauto_kw=ref_eauto, pv_kw=pv, pv_opt_kw=pv_opt, verguetung_ct=verg, vortag_kw=vortag_kw)
+                         ref_eauto_kw=ref_eauto, pv_plan_kw=pv, pv_kw=pv, pv_opt_kw=pv_opt, verguetung_ct=verg, vortag_kw=vortag_kw)
+    if pv is not None and speicher is None:             # geplant mit der Erwartung, abgerechnet mit dem tatsächlichen Ertrag
+        erg.pv_kw, erg.pv_opt_kw = pv_echt, abregeln(pv_echt, preis)
     # Der Speicher plant über beide Tage. Ohne Preise für den Folgetag bleibt es beim gewählten Tag.
     n_plan = i2 - i0 if np.isfinite(preis).all() else i1 - i0
     if speicher is not None:
@@ -164,13 +172,13 @@ def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet
         return erg
     opt = optimiere(preis, geraete, fenster, last_opt, grenze_kw, eauto_flexibel,
                     eauto_pmin_kw=eauto_pmin_kw, steuve_grenze_kw=deckel_opt,
-                    pv_kw=pv if speicher else pv_opt, verguetung_ct=verg, speicher=speicher, n_plan=n_plan,
+                    pv_kw=pv if speicher else pv_plan_opt, verguetung_ct=verg, speicher=speicher, n_plan=n_plan,
                     mitternacht=i1 - i0 if bewerten else None, start_kwh=start[1])
     erg.status = opt.status
     if opt.status != "Optimal" and grenze_kw is not None:
         opt = optimiere(preis, geraete, fenster, last_opt, None, eauto_flexibel,
                         eauto_pmin_kw=eauto_pmin_kw, steuve_grenze_kw=deckel_opt,
-                        pv_kw=pv if speicher else pv_opt, verguetung_ct=verg, speicher=speicher, n_plan=n_plan,
+                        pv_kw=pv if speicher else pv_plan_opt, verguetung_ct=verg, speicher=speicher, n_plan=n_plan,
                     mitternacht=i1 - i0 if bewerten else None, start_kwh=start[1])   # Rückfall ohne Grenze
         erg.status = "Grenze unerfüllbar"
     if opt.status == "Optimal":
