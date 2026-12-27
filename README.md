@@ -96,12 +96,18 @@ Energiebilanz je Viertelstunde: **Haushalt + Geräte + Laden − PV − Entladen
 | Wirkungsgrad | 90 % für Laden und Entladen zusammen | Annahme, Größenordnung aus HTW Berlin/aquu 2026, S. 17–20; Stute et al. 2024: 95 % |
 
 - **Wie geplant:** lädt nur PV-Überschuss und entlädt bei Bedarf, ohne auf den Preis zu achten.
-- **Optimiert:** Das MILP plant Laden und Entladen zusammen mit den Geräten. Laden aus dem Netz ist erlaubt (anders als bei Stute et al.
-  2024), außer während einer § 14a-Dimmung.
+- **Optimiert:** Das MILP plant Laden und Entladen zusammen mit den Geräten.
+- **Nur PV-Strom:** Der Speicher lädt nur PV-Überschuss (wie Stute et al. 2024). Ohne PV-Anlage bleibt er aus. Mit der Option „Auch aus dem
+  Netz laden“ darf die Optimierung auch Netzstrom laden, außer während einer § 14a-Dimmung. In einer Jahressimulation sparte das 24 €
+  mehr (nur Haushalt) bzw. 36 € (mit E-Auto ab 18 Uhr), jeweils rund 6 %.
 - **Keine Einspeisung** aus dem Speicher, nie gleichzeitig laden und entladen.
-- Ladestand um 24 Uhr = Ladestand um 0 Uhr. Die Höhe wählt die Optimierung. Am Folgetag ruht der Speicher, ein E-Auto kann er also nur
-  bis Mitternacht versorgen.
-- Ohne PV bleibt er beim Festpreis aus, weil er dort nur Verluste hätte.
+- **Zwei Tage Vorausschau:** Er plant über den gewählten Tag und den Folgetag und ist am Ende so voll wie am Anfang. In einer
+  Jahressimulation sparte er so 416 € statt 299 € bei einem Tag, ein dritter Tag brachte nur 3 € mehr (Haushalt und PV, perfekte Prognose).
+- **Tageskosten:** Gezählt wird nur der gewählte Tag. Strom, der um 24 Uhr mehr im Speicher ist als um 0 Uhr, wird gutgeschrieben,
+  sonst abgezogen. Wert je kWh = Schattenpreis der Optimierung, also so viel, wie eine zusätzliche kWh am Folgetag spart.
+- **Geräte nach Mitternacht** zahlen mit Speicher ebenfalls den Schattenpreis, weil ihr Strom aus dem Speicher kommen kann.
+- Fehlen Preise für den Folgetag (22.12.), plant er nur den gewählten Tag.
+- Mit Netzladen, aber ohne PV wirkt er nur beim dynamischen Tarif. Beim Festpreis hätte er nur Verluste.
 - Nicht enthalten: Anschaffung, Alterung, Selbstentladung, Standby-Verbrauch.
 - Mit PV oder Speicher endet die Suche nach 5 s mit der besten gefundenen Lösung. Das betrifft nur wenige Tage.
 - Werte in `daten/speicher_parameter.csv`. Sie kommen noch nicht automatisch aus dem Excel-Logbuch.

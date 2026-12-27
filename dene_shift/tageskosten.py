@@ -9,7 +9,10 @@ verbrauchte PV-Strom (vermiedener Netzbezug) und der Einspeiseerlös als eigene 
 nach Mitternacht PV-Strom des Folgetags, zählen der vermiedene Bezug und der entgangene Erlös zum Tag des Geräts.
 
 Mit Batteriespeicher kommt ein Posten dazu: Netzstrom zum Laden minus vermiedener Netzbezug beim Entladen. Lädt der
-Speicher PV-Überschuss, sinkt dafür der Einspeiseerlös.
+Speicher PV-Überschuss, sinkt dafür der Einspeiseerlös. Der Speicher plant über zwei Tage, gezählt wird nur der gewählte
+Tag. Strom, der um 24 Uhr im Speicher liegt, wird gutgeschrieben, der Ladestand um 0 Uhr belastet. Beide Werte je kWh
+sind Schattenpreise der Optimierung (``optimierung.py``) und gelten auch für „wie geplant“. Geräte, die nach Mitternacht
+laufen, zahlen dort ebenfalls den Schattenpreis: Kommt der Strom aus dem Speicher, ist er billiger als Netzstrom.
 
 Konvention: Kosten in ct brutto.
 """
@@ -52,12 +55,32 @@ def speicher_aus_pv_kw(erg: TagesErgebnis, optimiert: bool) -> np.ndarray:
     return np.minimum(plan.laden_kw, ueberschuss)
 
 
-def _speicher_posten(erg: TagesErgebnis, optimiert: bool, preis_ct: np.ndarray | float) -> dict[str, float]:
+def restwert_ct(erg: TagesErgebnis, tag: pd.Timestamp, optimiert: bool) -> float:
+    """Wert des Ladestands um 24 Uhr minus Wert des Ladestands um 0 Uhr."""
+    plan, (wert_0, wert_24) = erg.speicher(optimiert), erg.speicherwert_ct
+    return float(wert_24 * plan.ladestand_kwh[int(_ist_tag(erg, tag).sum())] - wert_0 * plan.ladestand_kwh[0])
+
+
+def _speicher_posten(erg: TagesErgebnis, tag: pd.Timestamp, optimiert: bool, preis_ct: np.ndarray | float) -> dict[str, float]:
     plan = erg.speicher(optimiert)
     if plan is None:
         return {}
     netzladen = plan.laden_kw - speicher_aus_pv_kw(erg, optimiert)
-    return {SPEICHER: float(np.nansum(preis_ct * (netzladen - plan.entladen_kw)) * DT_H)}
+    kosten = np.nansum((preis_ct * (netzladen - plan.entladen_kw))[_ist_tag(erg, tag)]) * DT_H
+    return {SPEICHER: float(kosten) - restwert_ct(erg, tag, optimiert) + _nach_mitternacht_ct(erg, tag, optimiert, preis_ct)}
+
+
+def _nach_mitternacht_ct(erg: TagesErgebnis, tag: pd.Timestamp, optimiert: bool, preis_ct: np.ndarray | float) -> float:
+    """Korrektur für Geräte nach Mitternacht: Schattenpreis statt Netzpreis (abzüglich PV-Anteil)."""
+    if erg.lastwert_ct is None:
+        return 0.0
+    geraete = np.where(_ist_tag(erg, tag), 0.0, sum(erg.lastgang_kw(optimiert).values()))
+    bisher = preis_ct * geraete
+    if erg.pv_kw is not None:
+        pv = erg.pv(optimiert)
+        eigen = np.minimum(erg.grundlast_kw + geraete, pv) - np.minimum(erg.grundlast_kw, pv)
+        bisher = bisher - (preis_ct - erg.verguetung_ct) * eigen
+    return float(np.sum(erg.lastwert_ct * geraete - bisher) * DT_H)
 
 
 def pv_bilanz_kw(erg: TagesErgebnis, tag: pd.Timestamp, optimiert: bool) -> tuple[np.ndarray, np.ndarray]:
@@ -84,14 +107,14 @@ def _pv_posten(erg: TagesErgebnis, tag: pd.Timestamp, optimiert: bool, preis_ct:
 def kosten_festpreis(erg: TagesErgebnis, tag: pd.Timestamp, festpreis_ct: float, optimiert: bool = False) -> dict[str, float]:
     """Im Festpreis ist der Grundpreis anteilig enthalten, deshalb keine eigenen Fixkosten."""
     return ({name: kwh * festpreis_ct for name, kwh in tagesenergie_kwh(erg, tag).items()}
-            | _pv_posten(erg, tag, optimiert, festpreis_ct) | _speicher_posten(erg, optimiert, festpreis_ct))
+            | _pv_posten(erg, tag, optimiert, festpreis_ct) | _speicher_posten(erg, tag, optimiert, festpreis_ct))
 
 
 def kosten_dynamisch(erg: TagesErgebnis, tag: pd.Timestamp, optimiert: bool, fix_ct: float) -> dict[str, float]:
     heute = _ist_tag(erg, tag)
     haushalt = float((erg.grundlast_kw * erg.preis_ct)[heute].sum() * DT_H)
     return ({HAUSHALT: haushalt} | erg.kosten_ct(optimiert) | _pv_posten(erg, tag, optimiert, erg.preis_ct)
-            | _speicher_posten(erg, optimiert, erg.preis_ct)
+            | _speicher_posten(erg, tag, optimiert, erg.preis_ct)
             | {FIXKOSTEN: fix_ct})
 
 
