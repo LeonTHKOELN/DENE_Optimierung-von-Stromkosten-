@@ -45,6 +45,10 @@ Der Wert des Stroms, der um Mitternacht im Speicher ist, ist der Schattenpreis d
 eine zusätzliche kWh am Folgetag. Dazu werden alle Ja/Nein-Entscheidungen festgehalten und das Problem noch einmal als
 lineares Programm gelöst.
 
+Regel „erst selbst verbrauchen, dann speichern“ (nur mit PV und Speicher): In jeder Viertelstunde deckt PV-Strom zuerst
+Haushalt und Geräte, nur der Überschuss lädt den Speicher (b[t] ≤ M · x[t]). Außerdem darf ein Haushaltsgerät nur starten,
+wenn der PV-Überschuss für sein ganzes Programm reicht. Gibt es im Zeitfenster keine solche Startzeit, sind alle erlaubt.
+
 Verkettung (``start_kwh``): Statt E[Ende] = E[Anfang] ist E[Anfang] fest vorgegeben, nämlich der Ladestand vom Vortag.
 E[Ende] ist frei. Jede übrige kWh zählt in der Zielfunktion mit dem mittleren Strompreis beider Tage mal eta, also so viel,
 wie sie später im Mittel an Netzbezug spart. Siehe ``kette.py``.
@@ -120,6 +124,12 @@ def _netzbilanz(m: pulp.LpProblem, preis: np.ndarray, last_ausdruck: dict[str, l
         kosten.append(DT_H * (float(preis[t]) * bezug - float(verguetung_ct[t]) * einspeisung))
     m.setObjective(pulp.lpSum(kosten))
     return pv_wahl
+
+
+def _starts_mit_pv(starts: list[int], profil_kw: np.ndarray, ueberschuss_kw: np.ndarray) -> list[int]:
+    """Startzeiten, bei denen der PV-Überschuss in jeder Viertelstunde das Gerät ganz versorgt."""
+    d = len(profil_kw)
+    return [s for s in starts if (ueberschuss_kw[s:s + d] >= profil_kw - 1e-9).all()]
 
 
 def _speicher_variablen(m: pulp.LpProblem, sp: Speicher, preis: np.ndarray, pv_kw: np.ndarray, grundlast_kw: np.ndarray,
@@ -204,6 +214,8 @@ def optimiere(preis_ct: np.ndarray, geraete: list[Geraet], fenster: list[Fenster
         d = g.dauer_slots
         starts = list(range(f.start, max(f.start, ende - d) + 1))
         starts = [s for s in starts if s + d <= n]
+        if speicher is not None:
+            starts = _starts_mit_pv(starts, np.asarray(g.profil_kw), pv_kw - grundlast_kw) or starts
         y = {s: pulp.LpVariable(f"y_{g.name}_{s}".replace(" ", "_").replace("-", "_"), cat="Binary")
              for s in starts}
         m += pulp.lpSum(y.values()) == 1, f"Start_{g.name}".replace(" ", "_").replace("-", "_")

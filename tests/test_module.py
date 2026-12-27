@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -753,3 +755,31 @@ def test_ohne_speicher_wird_mit_echtem_ertrag_abgerechnet():
     echt = k.optionen["pv_kw"][e.index].to_numpy()
     assert e.pv_kw == pytest.approx(echt) and np.abs(e.pv_plan_kw - echt)[96:].max() > 0.5
     assert e.pv_plan_kw[:96] == pytest.approx(echt[:96])
+
+
+@pytest.mark.parametrize("netzladen", [False, True])
+def test_solarstrom_erst_verbrauchen_dann_speichern(netzladen):
+    from dene_shift.speicher import Speicher
+    from dene_shift.tageskosten import speicher_aus_pv_kw
+    k = _kette(["Waschtrockner", "Spülmaschine", "E-Auto"], "2026-05-06", speicher=Speicher(netzladen=netzladen))
+    for t in pd.date_range("2026-05-06", periods=5):
+        e = k.rechne_tag(t)
+        for o in (False, True):
+            last = e.basis_kw(o) + sum(e.lastgang_kw(o).values())
+            laden, bezug = e.speicher(o).laden_kw, e.netz_kw(o)[0]
+            assert (speicher_aus_pv_kw(e, o) <= np.maximum(e.pv(o) - last, 0) + 1e-6).all()
+            if not netzladen:                # solange er lädt, ist der Verbrauch ganz durch PV gedeckt
+                assert laden[last > e.pv(o) + 1e-4].max(initial=0) < 1e-3 and bezug[laden > 1e-3].max(initial=0) < 1e-3
+
+
+def test_startregel_pv_vor_speicher():
+    """Gerät startet im PV-Überschuss, auch wenn Speicherstrom billiger wäre. Reicht die Sonne nie, zählt nur der Preis."""
+    from dene_shift.optimierung import Fenster, optimiere
+    from dene_shift.speicher import Speicher
+    g = replace(STANDARD_GERAETE["Spülmaschine"], profil_kw=(1.0,))
+    def start(pv):
+        o = optimiere(np.array([30, 30, 30, 20.0]), [g], [Fenster(0, 4)], np.zeros(4), None, pv_kw=np.array(pv, dtype=float),
+                      verguetung_ct=np.full(4, 7.7), speicher=Speicher(), n_plan=4, start_kwh=0.0)
+        return int(np.argmax(o.last_kw[g.name]))
+    assert start([0, 2, 0, 0]) == 1
+    assert start([0, 0, 0.5, 0]) in (2, 3) and start([0, 0, 0, 0]) == 3

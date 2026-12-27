@@ -100,6 +100,10 @@ Energiebilanz je Viertelstunde: **Haushalt + Geräte + Laden − PV − Entladen
 - **Nur PV-Strom:** Der Speicher lädt nur PV-Überschuss (wie Stute et al. 2024). Ohne PV-Anlage bleibt er aus. Mit der Option „Auch aus dem
   Netz laden“ darf die Optimierung auch Netzstrom laden, außer während einer § 14a-Dimmung. In einer Jahressimulation sparte das 24 €
   mehr (nur Haushalt) bzw. 36 € (mit E-Auto ab 18 Uhr), jeweils rund 6 % (gerechnet vor der Verkettung der Tage).
+- **Erst selbst verbrauchen, dann speichern (Regel der Gruppe):** In jeder Viertelstunde deckt PV-Strom zuerst Haushalt und Geräte, nur der
+  Überschuss lädt den Speicher. Haushaltsgeräte starten nur, wenn der PV-Überschuss für das ganze Programm reicht. Gibt es im Zeitfenster
+  keine solche Zeit, zählt nur der Preis. Jedes Gerät wird einzeln geprüft. Für das flexible Laden des E-Autos gibt es keine Startzeit,
+  dort gilt nur die Regel je Viertelstunde. Ohne Speicher gilt die Startregel nicht.
 - **Keine Einspeisung** aus dem Speicher, nie gleichzeitig laden und entladen.
 - **Verkettete Tage:** Am 01.01. ist der Speicher leer. Er plant über Tag und Folgetag, übernommen wird nur der erste Tag. Sein Ladestand
   um 24 Uhr ist der feste Startwert des nächsten Tages. So nutzt er keinen Strom, der erst später geladen wird. Jeder Tarif hat eine

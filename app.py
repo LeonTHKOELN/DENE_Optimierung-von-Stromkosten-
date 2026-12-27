@@ -615,7 +615,9 @@ with st.expander("So wird gerechnet"):
   erwartet er je Uhrzeit den Durchschnitt der letzten sieben Tage. Mit Speicher wird am nächsten Tag mit dem dann bekannten Wetter neu geplant.
   Die Vorhersage für den gewählten Tag gilt als fehlerfrei, die Ersparnis ist also eher zu hoch.
 - **Batteriespeicher** (wenn eingeschaltet): {KAPAZITAET_KWH:g} kWh nutzbar, 0,5 kW je kWh, Wirkungsgrad {WIRKUNGSGRAD_GESAMT:.0%} für Laden und
-  Entladen zusammen. Er lädt nur PV-Überschuss. „Wie geplant“ entlädt er, sobald das Haus Strom braucht, optimiert dann, wenn es am
+  Entladen zusammen. Solarstrom geht zuerst in den eigenen Verbrauch und
+  erst danach in den Speicher: In jeder Viertelstunde lädt nur der Überschuss. Haushaltsgeräte starten nur, wenn der PV-Überschuss für das ganze
+  Programm reicht. Gibt es im Zeitfenster keine solche Zeit, zählt nur der Preis. „Wie geplant“ entlädt er, sobald das Haus Strom braucht, optimiert dann, wenn es am
   meisten spart. Mit „Auch aus dem Netz laden“ darf die Optimierung auch billigen Netzstrom laden, außer während einer § 14a-Dimmung. Er speist nichts ein. Die Tage sind verkettet: Am 01.01. ist er
   leer, danach beginnt jeder Tag mit dem Ladestand vom Ende des Vortags. Er plant über Tag und Folgetag, übernommen wird nur der erste Tag.
   Strom, der am Ende des Folgetags übrig wäre, zählt bei der Planung mit dem mittleren Strompreis beider Tage. In der Tagesansicht laufen die
