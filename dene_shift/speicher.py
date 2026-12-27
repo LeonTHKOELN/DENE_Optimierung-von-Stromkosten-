@@ -8,8 +8,9 @@ gelten auf der Wechselstromseite, also so, wie sie der Zähler sieht.
 Festlegungen
     - Der Speicher lädt nur PV-Überschuss (wie Stute et al. 2024, S. 7). Laden aus dem Netz ist eine Option (``netzladen``).
     - Der Speicher speist nie ins Netz ein, er versorgt nur das Haus (wie Stute et al. 2024, Fußnote 6).
-    - Er plant über den gewählten Tag und den Folgetag. Am Ende des Folgetags ist er so voll wie am Anfang, damit
-      kein Strom verschenkt oder geborgt wird (wie Stute et al. 2024, S. 7). Die Höhe dieses Ladestands ist frei.
+    - Die Tage sind verkettet (``kette.py``): Am 01.01. ist er leer, danach beginnt jeder Tag mit dem Ladestand,
+      mit dem der Vortag endet. Er plant über Tag und Folgetag, übernommen wird nur der erste Tag.
+      Ohne Verkettung (Aufruf ohne Startwert) gilt: am Ende so voll wie am Anfang, Höhe frei.
       Fehlen Börsenpreise für den Folgetag, plant er nur den gewählten Tag.
     - Strom, der um 24 Uhr mehr oder weniger im Speicher ist als um 0 Uhr, wird dem gewählten Tag gutgeschrieben
       oder belastet (``tageskosten.py``).
@@ -53,12 +54,14 @@ class Fahrplan:
     ladestand_kwh: np.ndarray       # ein Wert mehr als Viertelstunden (Ende)
 
 
-def eigenverbrauch(speicher: Speicher, last_kw: np.ndarray, pv_kw: np.ndarray, n: int) -> Fahrplan:
+def eigenverbrauch(speicher: Speicher, last_kw: np.ndarray, pv_kw: np.ndarray, n: int,
+                   start_kwh: float | None = None) -> Fahrplan:
     """Referenz „wie geplant“: Überschuss laden, bei Bedarf entladen, ohne Blick auf den Strompreis.
 
     Der Zeitraum (``n`` Viertelstunden) wird so lange wiederholt, bis der Ladestand am Ende gleich dem am Anfang ist.
+    Mit ``start_kwh`` (Ladestand vom Vortag) wird er einmal durchlaufen.
     """
-    eta, start = speicher.eta, 0.0
+    eta, start = speicher.eta, start_kwh or 0.0
     differenz = np.asarray(pv_kw, float) - np.asarray(last_kw, float)
     for _ in range(100):
         laden, entladen = np.zeros(len(differenz)), np.zeros(len(differenz))
@@ -70,7 +73,7 @@ def eigenverbrauch(speicher: Speicher, last_kw: np.ndarray, pv_kw: np.ndarray, n
                 entladen[t] = min(-differenz[t], speicher.leistung_kw, stand[t] * eta / DT_H)
             stand[t + 1] = stand[t] + (eta * laden[t] - entladen[t] / eta) * DT_H
         stand[n:] = stand[n]
-        if abs(stand[n] - start) < 1e-9:
+        if start_kwh is not None or abs(stand[n] - start) < 1e-9:
             break
         start = float(stand[n])
     return Fahrplan(laden, entladen, stand)

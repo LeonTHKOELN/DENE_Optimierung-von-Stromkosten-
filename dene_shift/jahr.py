@@ -2,7 +2,10 @@
 
 Geräte laufen hier nicht täglich, sondern so oft wie im Daten-Logbuch angenommen (204 Wasch-, 113 Trocken- und
 238 Spülgänge im Jahr), gleichmäßig verteilt. So passt ihre Energie zu dem Verbrauch, der aus der Haushaltslast
-herausgerechnet ist. Das E-Auto lädt jeden Tag. Jeder Tag wird für sich geplant, wie in der Tagesansicht.
+herausgerechnet ist. Das E-Auto lädt jeden Tag.
+
+Ohne Speicher wird jeder Tag für sich geplant. Mit Speicher sind die Tage verkettet (``kette.py``). Dann zählen die
+Kosten am Zähler je Kalendertag. Was am letzten Tag im Speicher bleibt, wird nicht gutgeschrieben.
 
 Einheiten: Kosten in ct brutto, Energie in kWh.
 """
@@ -11,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
+from functools import partial
 from os import cpu_count
 
 import numpy as np
@@ -18,7 +22,9 @@ import pandas as pd
 
 from .auswertung import tag_konkret
 from .geraete import STANDARD_GERAETE, Geraet
-from .tageskosten import fixkosten_ct, geraete_mit_pv, kosten_dynamisch, kosten_festpreis, tagesenergie_kwh
+from .kette import Kette, parallel
+from .tageskosten import (fixkosten_ct, geraete_mit_pv, kosten_dynamisch, kosten_festpreis, netzkosten_ct,
+                          tagesenergie_kwh)
 
 NETZ = {False: "netz_fest", True: "modul3"}
 
@@ -78,28 +84,51 @@ def rechenbare_tage(preis: pd.Series) -> list[pd.Timestamp]:
     return [pd.Timestamp(t) for t, folge in zip(voll.index[:-1], voll.index[1:]) if voll[t] and voll[folge]]
 
 
+def _je_geraet(e, m3: bool, pv: bool) -> dict:
+    ref, opt = (({n: w[0] for n, w in geraete_mit_pv(e, o).items()} if pv else e.kosten_ct(o)) for o in (False, True))
+    return {(NETZ[m3], n): ref[n] - opt[n] for n in ref}
+
+
+def _eine_kette(art: str, preis: pd.Series, last_kw: pd.Series, plan: list[list[Geraet]], optionen: dict,
+                tage: list[pd.Timestamp], fertig: Callable[[], None]) -> dict[pd.Timestamp, tuple[dict, dict, bool]]:
+    """Alle Tage eines Tarifs mit Speicher. ``art``: "fest" oder ein Wert aus ``NETZ``."""
+    kette = Kette(preis, last_kw, lambda t: plan[t.day_of_year - 1], optionen)
+    m3 = art == NETZ[True]
+    ergebnis = {}
+    for tag in tage:
+        e = kette.rechne_tag(tag)
+        k = {}
+        for o, name in ((False, "geplant"), (True, "optimiert")):
+            k[f"{art}_{name}"] = netzkosten_ct(e, tag, o) + (0 if art == "fest" else fixkosten_ct(m3))
+            if tag == tage[-1]:         # Geräte, die nach dem letzten Tag noch laufen: zum vollen Netzpreis
+                nach = e.index.date > tag.date()
+                k[f"{art}_{name}"] += float(np.nansum(sum(e.lastgang_kw(o).values(), np.zeros(len(nach)))[nach] * e.preis_ct[nach]) / 4)
+        k["kwh"] = sum(tagesenergie_kwh(e, tag).values())
+        ergebnis[tag] = k, {} if art == "fest" else _je_geraet(e, m3, e.pv_kw is not None), e.status != "Optimal"
+        fertig()
+    return ergebnis
+
+
 def _ein_tag(tag: pd.Timestamp, geraete: list[Geraet], preise: dict[bool, pd.Series], last_kw: pd.Series,
              festpreis_ct: float, optionen: dict) -> tuple[dict, dict, bool]:
     pv = optionen.get("pv_kw") is not None
-    planen = bool(geraete) or optionen.get("speicher") is not None
     k, je_geraet, verletzt = {}, {}, False
     for m3, preis in preise.items():
         e = tag_konkret(preis, last_kw, geraete, tag, **optionen)
         verletzt |= e.status != "Optimal"
         for optimiert, art in ((False, "geplant"), (True, "optimiert")):
             k[f"{NETZ[m3]}_{art}"] = sum(kosten_dynamisch(e, tag, optimiert, fixkosten_ct(m3)).values())
-        ref, opt = (({n: w[0] for n, w in geraete_mit_pv(e, o).items()} if pv else e.kosten_ct(o)) for o in (False, True))
-        je_geraet |= {(NETZ[m3], n): ref[n] - opt[n] for n in ref}
+        je_geraet |= _je_geraet(e, m3, pv)
     k["kwh"] = sum(tagesenergie_kwh(e, tag).values())
     k["fest_ohne_anlage"] = k["kwh"] * festpreis_ct
     if pv:
         k["fest_geplant"] = sum(kosten_festpreis(e, tag, festpreis_ct).values())
-        if planen:
+        if geraete:
             fest = pd.Series(float(festpreis_ct), index=last_kw.index)
             e = tag_konkret(fest, last_kw, geraete, tag, **optionen)
             verletzt |= e.status != "Optimal"
-        k["fest_optimiert"] = sum(kosten_festpreis(e, tag, festpreis_ct, optimiert=planen).values())
-    else:           # ohne PV ist beim Festpreis die Uhrzeit egal, ein Speicher bleibt aus
+        k["fest_optimiert"] = sum(kosten_festpreis(e, tag, festpreis_ct, optimiert=bool(geraete)).values())
+    else:           # ohne PV ist beim Festpreis die Uhrzeit egal
         k["fest_geplant"] = k["fest_optimiert"] = k["fest_ohne_anlage"]
     return k, je_geraet, verletzt
 
@@ -107,7 +136,7 @@ def _ein_tag(tag: pd.Timestamp, geraete: list[Geraet], preise: dict[bool, pd.Ser
 def jahreskosten(preise: dict[bool, pd.Series], last_kw: pd.Series, geraete: list[Geraet], festpreis_ct: float,
                  optionen: dict, tage: list[pd.Timestamp] | None = None,
                  fortschritt: Callable[[float], None] | None = None) -> Jahr:
-    """Rechnet alle ``tage`` durch.
+    """Rechnet alle ``tage`` durch. Mit Speicher müssen es alle Tage ab dem 01.01. sein.
 
     Args:
         preise: Endpreis brutto in ct/kWh, ``{False: festes Netzentgelt, True: Modul 3}``.
@@ -117,17 +146,37 @@ def jahreskosten(preise: dict[bool, pd.Series], last_kw: pd.Series, geraete: lis
     """
     tage = tage if tage is not None else rechenbare_tage(preise[False])
     plan = geraete_je_tag(geraete)
-    zeilen, je_geraet, verletzt = {}, {}, 0
-    # Threads genügen: Der Solver läuft als eigenes Programm und nutzt so mehrere Kerne
-    with ThreadPoolExecutor(max_workers=cpu_count() or 2) as pool:
-        auftraege = {pool.submit(_ein_tag, t, plan[t.day_of_year - 1], preise, last_kw, festpreis_ct, optionen): t
-                     for t in tage}
-        for i, a in enumerate(as_completed(auftraege), 1):
-            t = auftraege[a]
-            zeilen[t], je_geraet[t], v = a.result()
-            verletzt += v
-            if fortschritt:
-                fortschritt(i / len(tage))
+    zeilen, je_geraet, verletzt = {t: {} for t in tage}, {t: {} for t in tage}, 0
+
+    def merke(t: pd.Timestamp, werte: tuple[dict, dict, bool]) -> None:
+        nonlocal verletzt
+        zeilen[t] |= werte[0]
+        je_geraet[t] |= werte[1]
+        verletzt += werte[2]
+
+    if optionen.get("speicher") is None:
+        # Threads genügen: Der Solver läuft als eigenes Programm und nutzt so mehrere Kerne
+        with ThreadPoolExecutor(max_workers=cpu_count() or 2) as pool:
+            auftraege = {pool.submit(_ein_tag, t, plan[t.day_of_year - 1], preise, last_kw, festpreis_ct, optionen): t
+                         for t in tage}
+            for i, a in enumerate(as_completed(auftraege), 1):
+                merke(auftraege[a], a.result())
+                if fortschritt:
+                    fortschritt(i / len(tage))
+    else:
+        pv = optionen.get("pv_kw") is not None
+        reihen = {NETZ[m3]: p for m3, p in preise.items()}
+        if pv:                              # ohne PV ist beim Festpreis die Uhrzeit egal, der Speicher bleibt aus
+            reihen["fest"] = pd.Series(float(festpreis_ct), index=last_kw.index)
+        ketten = parallel([partial(_eine_kette, art, p, last_kw, plan, optionen, tage) for art, p in reihen.items()],
+                          len(reihen) * len(tage), fortschritt)
+        for kette in ketten:
+            for t, werte in kette.items():
+                merke(t, werte)
+        for k in zeilen.values():
+            k["fest_ohne_anlage"] = k["kwh"] * festpreis_ct
+            if not pv:
+                k["fest_geplant"] = k["fest_optimiert"] = k["fest_ohne_anlage"]
     kosten = pd.DataFrame.from_dict(zeilen, orient="index").sort_index()
     namen = list(dict.fromkeys(g.name for tag in plan for g in tag))
     spalten = pd.MultiIndex.from_product([NETZ.values(), namen]) if namen else None

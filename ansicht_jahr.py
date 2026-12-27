@@ -42,9 +42,10 @@ def zeige(schluessel: tuple, preise: dict[bool, pd.Series], last_kw: pd.Series, 
                 + (", es wirkt nur der Speicher." if speicher else "."))
     ablage = st.session_state.setdefault("jahr_ergebnisse", {})
     if schluessel not in ablage:
-        st.write(f"Die Jahresrechnung optimiert jeden der {len(tage)} Tage mit Börsenpreisen einzeln, für festes Netzentgelt und "
-                 "Modul 3. Sie nutzt alle Einstellungen links.")
-        st.caption("Dauer: rund 20 Sekunden, mit Batteriespeicher rund 2 Minuten. Nach einer geänderten Einstellung ist eine neue "
+        st.write(f"Die Jahresrechnung optimiert alle {len(tage)} Tage mit Börsenpreisen, für festes Netzentgelt und Modul 3. "
+                 + ("Jeder Tag beginnt mit dem Ladestand, mit dem der Speicher den Vortag beendet. " if speicher else "")
+                 + "Sie nutzt alle Einstellungen links.")
+        st.caption("Dauer: rund 20 Sekunden, mit Batteriespeicher rund 2 bis 3 Minuten. Nach einer geänderten Einstellung ist eine neue "
                    "Rechnung nötig, nur Modul 3 lässt sich ohne neue Rechnung umschalten.")
         if not st.button("Jahr berechnen", type="primary", key="jahr_start"):
             return

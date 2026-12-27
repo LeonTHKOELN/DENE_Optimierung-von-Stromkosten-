@@ -32,6 +32,13 @@ def fenster_ende(start: int, geraet: Geraet, ende_tag_d: int, ende_tag_d1: int,
     return ende
 
 
+@dataclass(frozen=True)
+class Uebertrag:
+    """Was ein Tag dem nächsten übergibt, jeweils (wie geplant, optimiert)."""
+    ladestand_kwh: tuple[float, float] = (0.0, 0.0)
+    last_kw: tuple[np.ndarray, np.ndarray] | None = None    # Geräte vom Vortag, die nach Mitternacht noch laufen
+
+
 @dataclass
 class TagesErgebnis:
     index: pd.DatetimeIndex
@@ -51,12 +58,23 @@ class TagesErgebnis:
     speicherwert_ct: tuple[float, float] = (0.0, 0.0)  # Wert je kWh Ladestand um 0 Uhr und um 24 Uhr
     lastwert_ct: np.ndarray | None = None              # Kosten einer zusätzlichen kWh Last, mit Speicher
 
+    vortag_kw: tuple[np.ndarray, np.ndarray] | None = None   # Geräte vom Vortag (wie geplant, optimiert), nur verkettet
+
+    def basis_kw(self, optimiert: bool) -> np.ndarray:
+        """Haushaltslast plus Geräte vom Vortag, die nach Mitternacht noch laufen."""
+        return self.grundlast_kw if self.vortag_kw is None else self.grundlast_kw + self.vortag_kw[optimiert]
+
+    def uebertrag(self, n_tag: int) -> Uebertrag:
+        """Ladestand um 24 Uhr und Gerätelast nach Mitternacht für den nächsten Tag."""
+        return Uebertrag(tuple(float(self.speicher(o).ladestand_kwh[n_tag]) for o in (False, True)),
+                         tuple(sum(self.lastgang_kw(o).values(), np.zeros(len(self.preis_ct)))[n_tag:] for o in (False, True)))
+
     def speicher(self, optimiert: bool) -> Fahrplan | None:
         return self.speicher_opt if optimiert else self.speicher_ref
 
     def netz_kw(self, optimiert: bool) -> tuple[np.ndarray, np.ndarray]:
         """Netzbezug und Einspeisung in kW je Viertelstunde, nach PV-Eigenverbrauch und Speicher."""
-        saldo = self.grundlast_kw + sum(self.lastgang_kw(optimiert).values())
+        saldo = self.basis_kw(optimiert) + sum(self.lastgang_kw(optimiert).values())
         if self.pv_kw is not None:
             saldo = saldo - self.pv(optimiert)
         if (plan := self.speicher(optimiert)) is not None:
@@ -86,7 +104,8 @@ def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet
                 grenze_kw: float | None = None, eauto_flexibel: bool = False,
                 eauto_pmin_kw: float = 0.0, steuve_grenze_kw: np.ndarray | None = None,
                 pv_kw: pd.Series | None = None, verguetung_ct: pd.Series | None = None,
-                speicher: Speicher | None = None) -> TagesErgebnis:
+                speicher: Speicher | None = None, vortag: Uebertrag | None = None,
+                bewerten: bool = True) -> TagesErgebnis:
     """Analyse für einen Kalendertag mit echten Preisen von Tag D und D+1.
 
     Optimiert wird immer mit dem gemeinsamen MILP (``optimierung.py``). Ist die Leistungsgrenze
@@ -97,6 +116,9 @@ def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet
     ``steuve_grenze_kw`` (Länge = 2 Tage, siehe ``netz.dimm_profil``) gilt für Referenz und
     Optimierung, damit beide denselben Netzeingriff erleben. Mit PV (``pv_kw``, ``verguetung_ct``) steigt der
     Deckel um den PV-Überschuss nach der Haushaltslast, weil nur der Netzbezug begrenzt ist.
+
+    ``vortag`` (nur mit Speicher) gibt den Ladestand um 0 Uhr und Gerätelast vom Vortag vor, siehe ``kette.py``.
+    ``bewerten=False`` spart die Berechnung der Schattenpreise.
     """
     idx = preis_brutto.index
     i0 = zeit_zu_slot(idx, tag, "00:00")
@@ -104,6 +126,11 @@ def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet
     i2 = zeit_zu_slot(idx, tag + pd.Timedelta(days=2), "00:00")
     preis = preis_brutto.to_numpy()[i0:i2]
     last = slp_kw.to_numpy()[i0:i2]
+    start = vortag.ladestand_kwh if vortag is not None and speicher is not None else (None, None)
+    vortag_kw = None
+    if vortag is not None and vortag.last_kw is not None:
+        vortag_kw = tuple(np.concatenate([p, np.zeros(len(last))])[:len(last)] for p in vortag.last_kw)
+    last_ref, last_opt = (last, last) if vortag_kw is None else (last + p for p in vortag_kw)
     pv = pv_opt = verg = None
     deckel_ref = deckel_opt = steuve_grenze_kw
     if pv_kw is not None:
@@ -111,7 +138,7 @@ def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet
         verg = np.nan_to_num(verguetung_ct.to_numpy(dtype=float)[i0:i2])
         pv_opt = abregeln(pv, preis)
         if steuve_grenze_kw is not None:
-            deckel_ref, deckel_opt = (steuve_grenze_kw + np.maximum(p - last, 0) for p in (pv, pv_opt))
+            deckel_ref, deckel_opt = (steuve_grenze_kw + np.maximum(p - l, 0) for p, l in ((pv, last_ref), (pv_opt, last_opt)))
     versch, fenster, ref_eauto = [], [], None
     for g in geraete:
         s = zeit_zu_slot(idx, tag, g.standard_start) - i0
@@ -126,23 +153,25 @@ def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet
         versch.append(bester_start(preis, g, s, ende))
         fenster.append(Fenster(s, ende))
     erg = TagesErgebnis(idx[i0:i2], preis, last, versch, geraete, verfahren="MILP",
-                         ref_eauto_kw=ref_eauto, pv_kw=pv, pv_opt_kw=pv_opt, verguetung_ct=verg)
+                         ref_eauto_kw=ref_eauto, pv_kw=pv, pv_opt_kw=pv_opt, verguetung_ct=verg, vortag_kw=vortag_kw)
     # Der Speicher plant über beide Tage. Ohne Preise für den Folgetag bleibt es beim gewählten Tag.
     n_plan = i2 - i0 if np.isfinite(preis).all() else i1 - i0
     if speicher is not None:
-        erg.speicher_ref = eigenverbrauch(speicher, last + sum(erg.lastgang_kw(False).values()),
-                                          pv if pv is not None else np.zeros(len(last)), n_plan)
-        erg.speicher_opt = erg.speicher_ref             # gilt weiter, falls die Optimierung scheitert
+        erg.speicher_ref, erg.speicher_opt = (              # „optimiert“ gilt nur, falls die Optimierung scheitert
+            eigenverbrauch(speicher, erg.basis_kw(o) + sum(erg.lastgang_kw(o).values()),
+                           pv if pv is not None else np.zeros(len(last)), n_plan, start[o]) for o in (False, True))
     if not geraete and speicher is None:
         return erg
-    opt = optimiere(preis, geraete, fenster, last, grenze_kw, eauto_flexibel,
+    opt = optimiere(preis, geraete, fenster, last_opt, grenze_kw, eauto_flexibel,
                     eauto_pmin_kw=eauto_pmin_kw, steuve_grenze_kw=deckel_opt,
-                    pv_kw=pv if speicher else pv_opt, verguetung_ct=verg, speicher=speicher, n_plan=n_plan, mitternacht=i1 - i0)
+                    pv_kw=pv if speicher else pv_opt, verguetung_ct=verg, speicher=speicher, n_plan=n_plan,
+                    mitternacht=i1 - i0 if bewerten else None, start_kwh=start[1])
     erg.status = opt.status
     if opt.status != "Optimal" and grenze_kw is not None:
-        opt = optimiere(preis, geraete, fenster, last, None, eauto_flexibel,
+        opt = optimiere(preis, geraete, fenster, last_opt, None, eauto_flexibel,
                         eauto_pmin_kw=eauto_pmin_kw, steuve_grenze_kw=deckel_opt,
-                        pv_kw=pv if speicher else pv_opt, verguetung_ct=verg, speicher=speicher, n_plan=n_plan, mitternacht=i1 - i0)   # Rückfall ohne Grenze
+                        pv_kw=pv if speicher else pv_opt, verguetung_ct=verg, speicher=speicher, n_plan=n_plan,
+                    mitternacht=i1 - i0 if bewerten else None, start_kwh=start[1])   # Rückfall ohne Grenze
         erg.status = "Grenze unerfüllbar"
     if opt.status == "Optimal":
         erg.opt_last_kw = opt.last_kw

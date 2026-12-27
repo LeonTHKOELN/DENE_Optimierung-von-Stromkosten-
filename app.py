@@ -23,6 +23,7 @@ from dene_shift.haushalt import JAHR, VERBRAUCH_KWH, geraete_kwh, lade_sfh28, re
 from dene_shift.netz import HAUSANSCHLUSS_KW, dimm_profil, mindestleistung_ems
 from dene_shift.preise import lade_mitgeliefert
 from dene_shift.pv import ANLAGE_KWP, VERGUETUNG_CT, WECHSELRICHTER_KW, WIRKUNGSGRAD, einspeiseverguetung, pv_leistung
+from dene_shift.kette import Kette, parallel
 from dene_shift.slp import jahresprofil
 from dene_shift.speicher import C_RATE, KAPAZITAET_KWH, WIRKUNGSGRAD_GESAMT, Speicher
 from dene_shift.tageskosten import (FIXKOSTEN, HAUSHALT, PV_EIGEN, PV_ERLOES, SPEICHER, fixkosten_ct, geraete_mit_pv,
@@ -246,9 +247,33 @@ if pv_an:
     optionen |= dict(pv_kw=pv_profil(), verguetung_ct=einspeiseverguetung(boerse))
 optionen |= dict(speicher=speicher)
 aktiv = bool(geraete) or speicher is not None          # es gibt etwas zu planen
-erg = aw.tag_konkret(preis, haushalt_kw * faktor, geraete, pd.Timestamp(tag), **optionen)
+festpreis_reihe = pd.Series(festpreis, index=preis.index)
+vortag = vortag_fest = None
+if speicher:                                           # Ladestand um 0 Uhr = Ladestand um 24 Uhr am Vortag
+    ohne_dimmung = optionen | dict(steuve_grenze_kw=None)
+    reihen = {("dynamisch", TARIF, modul3): preis} | ({("fest", festpreis): festpreis_reihe} if pv_an else {})
+    ablage = st.session_state.setdefault("ketten", {})
+    einstellung = (basis, grenze_kw, eauto_flex, pv_an, speicher, tuple(geraete))
+    ketten = []
+    for tarif_schluessel, reihe in reihen.items():
+        schluessel = (*tarif_schluessel, *einstellung)
+        ablage[schluessel] = ablage.pop(schluessel, None) or Kette(reihe, haushalt_kw * faktor, lambda t, g=geraete: g, ohne_dimmung)
+        ketten.append(ablage[schluessel])
+    while len(ablage) > 12:                            # nur die zuletzt benutzten Einstellungen merken
+        ablage.pop(next(iter(ablage)))
+    offen = sum(k.fehlende_tage(pd.Timestamp(tag)) for k in ketten)
+    if offen:
+        platz = st.empty()
+        text = f"Speicher: Tage vom 01.01. bis zum {tag:%d.%m.} werden nacheinander gerechnet …"
+        balken_kette = platz.progress(0.0, text=text)
+        parallel([lambda melde, k=k: k.start(pd.Timestamp(tag), melde) for k in ketten], offen,
+                 lambda a: balken_kette.progress(a, text=text))
+        platz.empty()
+    vortag = ketten[0].start(pd.Timestamp(tag))
+    vortag_fest = ketten[-1].start(pd.Timestamp(tag))
+erg = aw.tag_konkret(preis, haushalt_kw * faktor, geraete, pd.Timestamp(tag), vortag=vortag, **optionen)
 # Mit PV lohnt sich Verschieben auch beim Festpreis (mehr Eigenverbrauch), deshalb eine eigene Optimierung
-erg_fest = (aw.tag_konkret(pd.Series(festpreis, index=preis.index), haushalt_kw * faktor, geraete, pd.Timestamp(tag),
+erg_fest = (aw.tag_konkret(festpreis_reihe, haushalt_kw * faktor, geraete, pd.Timestamp(tag), vortag=vortag_fest,
                            **optionen) if pv_an and aktiv else erg)
 if erg.status == "Grenze unerfüllbar":
     st.error(f"Mit der Leistungsgrenze von {grenze_kw:.1f} kW gibt es keine zulässige Lösung "
@@ -403,13 +428,16 @@ fig.add_scatter(x=x, y=[festpreis] * len(x), name=f"Festpreis-Tarif ({festpreis:
                 line=dict(color="#d1495b", dash="dash", width=2), legendgroup="preis", row=1, col=1)
 fig.add_scatter(x=x, y=erg.grundlast_kw, name=f"Restlast {kurzname}" if geraete else f"Haushaltslast {kurzname}", stackgroup="l", fillcolor="#c9ced6",
                 line=dict(width=0, shape="hv"), row=2, col=1)
+if erg.vortag_kw is not None and erg.vortag_kw[True].max() > 1e-6:
+    fig.add_scatter(x=x, y=erg.vortag_kw[True], name="Geräte vom Vortag", stackgroup="l", fillcolor="#8d97a5",
+                    line=dict(width=0, shape="hv"), row=2, col=1)
 for name, p in last_opt.items():
     fig.add_scatter(x=x, y=p, name=name, stackgroup="l", fillcolor=FARBEN[name],
                     line=dict(width=0, shape="hv"), row=2, col=1)
 if speicher:
     fig.add_scatter(x=x, y=erg.speicher_opt.laden_kw, name="Speicher lädt", stackgroup="l", fillcolor=SPEICHER_FARBE,
                     line=dict(width=0, shape="hv"), row=2, col=1)
-fig.add_scatter(x=x, y=erg.grundlast_kw + sum(last_ref.values()), name="wie geplant",
+fig.add_scatter(x=x, y=erg.basis_kw(False) + sum(last_ref.values()), name="wie geplant",
                 line=dict(color="#222", dash="dash", width=1.5, shape="hv"), row=2, col=1)
 if pv_an:
     fig.add_scatter(x=x, y=erg.pv_kw, name="PV-Leistung", line=dict(color=PV_FARBE, width=2, shape="hv"), row=2, col=1)
@@ -455,7 +483,7 @@ if pv_an:
                + "Dargestellt für den dynamischen Tarif" + (", optimiert." if aktiv else "."))
     heute = np.asarray(erg.index.date == tag)
     ertrag = erg.pv_kw[heute].sum() / 4
-    last_heute = erg.grundlast_kw + sum(last_opt.values())
+    last_heute = erg.basis_kw(True) + sum(last_opt.values())
     pv_genutzt = erg.pv(True)              # ohne die bei negativem Endpreis abgeregelte Leistung
     eigen_kw = np.minimum(last_heute, pv_genutzt)
     in_speicher = speicher_aus_pv_kw(erg, True)
@@ -466,7 +494,7 @@ if pv_an:
     p[0].metric("PV-Ertrag", f"{ertrag:.1f} kWh".replace(".", ","))
     quote = eigen_kw[heute].sum() / 4 / ertrag if ertrag else 0
     if geraete:
-        eigen_ref = np.minimum(erg.grundlast_kw + sum(last_ref.values()), erg.pv_kw)[heute].sum() / 4
+        eigen_ref = np.minimum(erg.basis_kw(False) + sum(last_ref.values()), erg.pv_kw)[heute].sum() / 4
         zusatz = f"{eigen_kw[heute].sum() / 4 - eigen_ref:+.1f} kWh ggü. wie geplant".replace(".", ",")
     p[1].metric("Eigenverbrauch direkt" if speicher else "Eigenverbrauch", f"{eigen_kw[heute].sum() / 4:.1f} kWh".replace(".", ","), zusatz if geraete else None,
                 delta_arrow="off", delta_color="off", help=f"{quote:.0%} des PV-Ertrags")
@@ -494,8 +522,9 @@ if pv_an:
 
 if speicher:
     st.subheader("Batteriespeicher")
-    st.caption("Dargestellt für den dynamischen Tarif, optimiert. Der Speicher plant über beide Tage und speist nichts ins Netz ein. "
-               "Die Kacheln gelten für den gewählten Tag.")
+    st.caption("Dargestellt für den dynamischen Tarif, optimiert. Der Ladestand um 0 Uhr ist der vom Ende des Vortags: Alle Tage ab dem "
+               "01.01. werden mit den Einstellungen links nacheinander gerechnet. Geplant wird über beide Tage, am nächsten Tag wird mit "
+               "neuen Preisen neu geplant. Die Kacheln gelten für den gewählten Tag.")
     plan, plan_ref = erg.speicher_opt, erg.speicher_ref
     aus_pv = speicher_aus_pv_kw(erg, True)
     heute = np.asarray(erg.index.date == tag)
@@ -545,8 +574,8 @@ if geraete:
         st.caption("PV-Strom wird nach Leistung auf Haushalt und Geräte aufgeteilt. Kosten = Netzstrom + entgangene Vergütung "
                    "für selbst genutzten PV-Strom. Die Summe der Geräte kann deshalb leicht von der Ersparnis oben abweichen.")
     last_ref_t, last_opt_t = erg.lastgang_kw(False), erg.lastgang_kw(True)
-    gesamt_ref = erg.grundlast_kw + sum(last_ref_t.values())
-    gesamt_opt = erg.grundlast_kw + sum(last_opt_t.values())
+    gesamt_ref = erg.basis_kw(False) + sum(last_ref_t.values())
+    gesamt_opt = erg.basis_kw(True) + sum(last_opt_t.values())
     st.caption("Optimierung: **MILP** (PuLP, Solver CBC)"
                + (f" · Leistungsgrenze {grenze_kw:.1f} kW" if grenze_kw else "")
                + f" · Höchstlast wie geplant {gesamt_ref.max():.1f} kW → optimiert {gesamt_opt.max():.1f} kW")
@@ -578,7 +607,10 @@ with st.expander("So wird gerechnet"):
   bekannt, die Ersparnis ist also eine Obergrenze. Anschaffungskosten sind nicht enthalten.
 - **Batteriespeicher** (wenn eingeschaltet): {KAPAZITAET_KWH:g} kWh nutzbar, 0,5 kW je kWh, Wirkungsgrad {WIRKUNGSGRAD_GESAMT:.0%} für Laden und
   Entladen zusammen. Er lädt nur PV-Überschuss. „Wie geplant“ entlädt er, sobald das Haus Strom braucht, optimiert dann, wenn es am
-  meisten spart. Mit „Auch aus dem Netz laden“ darf die Optimierung auch billigen Netzstrom laden, außer während einer § 14a-Dimmung. Er speist nichts ein. Er plant über Tag und Folgetag und ist am Ende so voll wie am Anfang.
+  meisten spart. Mit „Auch aus dem Netz laden“ darf die Optimierung auch billigen Netzstrom laden, außer während einer § 14a-Dimmung. Er speist nichts ein. Die Tage sind verkettet: Am 01.01. ist er
+  leer, danach beginnt jeder Tag mit dem Ladestand vom Ende des Vortags. Er plant über Tag und Folgetag, übernommen wird nur der erste Tag.
+  Strom, der am Ende des Folgetags übrig wäre, zählt bei der Planung mit dem mittleren Strompreis beider Tage. In der Tagesansicht laufen die
+  gewählten Geräte dabei jeden Tag. Läuft ein Gerät vom Vortag nach Mitternacht noch, erscheint es im Diagramm als „Geräte vom Vortag“, seine Kosten zählen zum Vortag.
   Liegt um 24 Uhr mehr Strom im Speicher als um 0 Uhr, wird das gutgeschrieben, sonst abgezogen. Wert je kWh: so viel, wie eine
   zusätzliche kWh am Folgetag spart (Schattenpreis der Optimierung).
   Ohne PV bringt er beim Festpreis nichts. Anschaffung, Alterung und Standby-Verbrauch sind nicht enthalten.

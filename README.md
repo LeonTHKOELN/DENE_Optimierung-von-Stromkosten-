@@ -27,7 +27,7 @@ Später genügen `source .venv/bin/activate` und die letzte Zeile. Tests: `pytho
   - „Preise anpassen“: Festpreis, Lieferantenaufschlag, Stromsteuer 2027
   - „Haushalt und Netzanschluss“: Haushaltslast (SFH28 oder H25), Hausanschluss, § 14a-Dimmung
 - **Ansicht „Ganzes Jahr“:** Ersparnis durch Stromtarif, Netzentgelt (Modul 3) und Lastverschiebung über alle Tage mit
-  Börsenpreisen, Kosten je Tarif, Ersparnis je Monat und je Gerät. Start über „Jahr berechnen“ (20 Sekunden bis 2 Minuten).
+  Börsenpreisen, Kosten je Tarif, Ersparnis je Monat und je Gerät. Start über „Jahr berechnen“ (20 Sekunden, mit Speicher 2 bis 3 Minuten).
 - **Ansicht „Einzelner Tag“:** Jeder Tag im Jahr 2026 ist wählbar. Darunter stehen:
   - Tageskosten des ganzen Haushalts: Festpreis, dynamisch wie geplant, dynamisch optimiert, Ø Preis;
     mit PV-Anlage zusätzlich der Festpreis ohne PV und der Festpreis wie geplant. Verglichen wird geplant mit geplant und
@@ -99,10 +99,17 @@ Energiebilanz je Viertelstunde: **Haushalt + Geräte + Laden − PV − Entladen
 - **Optimiert:** Das MILP plant Laden und Entladen zusammen mit den Geräten.
 - **Nur PV-Strom:** Der Speicher lädt nur PV-Überschuss (wie Stute et al. 2024). Ohne PV-Anlage bleibt er aus. Mit der Option „Auch aus dem
   Netz laden“ darf die Optimierung auch Netzstrom laden, außer während einer § 14a-Dimmung. In einer Jahressimulation sparte das 24 €
-  mehr (nur Haushalt) bzw. 36 € (mit E-Auto ab 18 Uhr), jeweils rund 6 %.
+  mehr (nur Haushalt) bzw. 36 € (mit E-Auto ab 18 Uhr), jeweils rund 6 % (gerechnet vor der Verkettung der Tage).
 - **Keine Einspeisung** aus dem Speicher, nie gleichzeitig laden und entladen.
-- **Zwei Tage Vorausschau:** Er plant über den gewählten Tag und den Folgetag und ist am Ende so voll wie am Anfang. In einer
-  Jahressimulation sparte er so 416 € statt 299 € bei einem Tag, ein dritter Tag brachte nur 3 € mehr (Haushalt und PV, perfekte Prognose).
+- **Verkettete Tage:** Am 01.01. ist der Speicher leer. Er plant über Tag und Folgetag, übernommen wird nur der erste Tag. Sein Ladestand
+  um 24 Uhr ist der feste Startwert des nächsten Tages. So nutzt er keinen Strom, der erst später geladen wird. Jeder Tarif hat eine
+  eigene Kette.
+- **Ende der Planung:** Strom, der am Ende des Folgetags übrig wäre, zählt mit dem mittleren Strompreis beider Tage × Wirkungsgrad beim
+  Entladen. Das betrifft nur die Planung, nicht die Kosten.
+- **Geräte vom Vortag:** Läuft ein Gerät nach Mitternacht, zählt seine Last am nächsten Tag mit. Seine Kosten zählen zum Vortag.
+- **Tagesansicht:** Für den Startwert rechnet die App alle Tage ab dem 01.01. mit den gewählten Einstellungen. Die gewählten Geräte laufen
+  dabei jeden Tag. Das dauert bis zu etwa einer Minute, danach ist ein Tageswechsel schnell. Eine § 14a-Dimmung wirkt nur am gewählten Tag.
+- **Jahresansicht:** Es zählen die Kosten am Zähler. Was am letzten Tag im Speicher bleibt, wird nicht gutgeschrieben.
 - **Tageskosten:** Gezählt wird nur der gewählte Tag. Strom, der um 24 Uhr mehr im Speicher ist als um 0 Uhr, wird gutgeschrieben,
   sonst abgezogen. Wert je kWh = Schattenpreis der Optimierung, also so viel, wie eine zusätzliche kWh am Folgetag spart.
 - **Geräte nach Mitternacht** zahlen mit Speicher ebenfalls den Schattenpreis, weil ihr Strom aus dem Speicher kommen kann.
@@ -119,7 +126,7 @@ Energiebilanz je Viertelstunde: **Haushalt + Geräte + Laden − PV − Entladen
   Der Waschtrockner läuft an 113 Tagen mit und an 91 Tagen ohne Trocknen. Das E-Auto lädt täglich.
 - Zerlegung der Ersparnis: Festpreis → (PV/Speicher) → dynamischer Tarif mit festem Netzentgelt → Modul 3 → Verschieben. Die Anteile
   hängen von dieser Reihenfolge ab, die Summe nicht.
-- Jeder Tag wird für sich geplant. Die § 14a-Dimmung ist nicht enthalten.
+- Ohne Speicher wird jeder Tag für sich geplant, mit Speicher sind die Tage verkettet. Die § 14a-Dimmung ist nicht enthalten.
 
 ### Grenzen des Modells
 
@@ -153,6 +160,7 @@ Energiebilanz je Viertelstunde: **Haushalt + Geräte + Laden − PV − Entladen
 - `dene_shift/netz.py` – Hausanschluss, Mindestleistung und Dimmung nach § 14a
 - `dene_shift/optimierung.py` – MILP für alle Geräte gemeinsam (Leistungsgrenzen, E-Auto)
 - `dene_shift/auswertung.py` – Tagesanalyse der Geräte
+- `dene_shift/kette.py` – verkettet die Tage mit Speicher: Ladestand um 24 Uhr = Startwert des nächsten Tages
 - `dene_shift/jahr.py` – Jahresrechnung, Verteilung der Geräteläufe
 - `dene_shift/tageskosten.py` – Tageskosten des ganzen Haushalts je Tarif, Fixkosten
 - `daten/parameter_eauto_netz.csv` – Parameter mit Quellen

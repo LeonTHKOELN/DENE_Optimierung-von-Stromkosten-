@@ -573,13 +573,17 @@ def test_jahr_gleich_tagesrechnung(anlagen):
     arg = dict(grenze_kw=30, eauto_flexibel=True, eauto_pmin_kw=4.14)
     if anlagen:
         arg |= dict(pv_kw=pv_leistung(), verguetung_ct=einspeiseverguetung(boerse), speicher=Speicher())
-    auswahl = tage[40:300:65]
+    auswahl = tage[:8] if anlagen else tage[40:300:65]                  # mit Speicher sind die Tage verkettet
     j = jahreskosten(preise, basis, geraete, 37.3, arg, tage=auswahl)
     k = j.kosten
     assert list(k.index) == auswahl and j.grenze_verletzt == 0
-    for m, name in ((False, "netz_fest"), (True, "modul3")):
-        assert (k[f"{name}_optimiert"] <= k[f"{name}_geplant"] + 0.05).all()
-    assert (k["fest_optimiert"] <= k["fest_geplant"] + 0.05).all()
+    for name in ("netz_fest", "modul3", "fest"):
+        if anlagen:                          # der Speicher verschiebt Kosten zwischen den Tagen, deshalb zählt die Summe
+            assert k[f"{name}_optimiert"].sum() < k[f"{name}_geplant"].sum()
+        else:
+            assert (k[f"{name}_optimiert"] <= k[f"{name}_geplant"] + 0.05).all()
+    if anlagen:
+        return
     t = auswahl[1]
     e = aw.tag_konkret(preise[True], basis, geraete_je_tag(geraete)[t.day_of_year - 1], t, **arg)
     assert k.loc[t, "modul3_optimiert"] == pytest.approx(sum(kosten_dynamisch(e, t, True, fixkosten_ct(True)).values()), abs=0.05)
@@ -635,3 +639,86 @@ def test_speicher_hebt_solarstrom_fuer_den_folgetag_auf():
     assert kacheln["Geladen aus PV"] > 4 and kacheln["Ladestand um 24 Uhr"] > 3
     app.date_input(key="tag").set_value(date(2026, 12, 22)).run()              # ohne Preise für den Folgetag
     assert not app.exception
+
+
+# ------------------------------------------------------------------ Verkettung der Tage mit Speicher
+def _kette(namen, ab=None, **mehr):
+    from dene_shift.haushalt import lade_sfh28
+    from dene_shift.kette import Kette
+    from dene_shift.preise import lade_mitgeliefert
+    from dene_shift.pv import einspeiseverguetung, pv_leistung
+    from dene_shift.speicher import Speicher
+    boerse = lade_mitgeliefert(2026)[0]
+    arg = dict(grenze_kw=30, eauto_flexibel=True, eauto_pmin_kw=4.14, pv_kw=pv_leistung(), verguetung_ct=einspeiseverguetung(boerse),
+               speicher=Speicher()) | mehr
+    geraete = [STANDARD_GERAETE[n] for n in namen]
+    k = Kette(endkundenpreis(boerse, Tarif(), True)["brutto"], lade_sfh28()["kw"], lambda t: geraete, arg)
+    if ab is not None:                       # Vortage überspringen
+        from dene_shift.auswertung import Uebertrag
+        k.starts = [Uebertrag((3.0, 3.0))] * pd.Timestamp(ab).day_of_year
+    return k
+
+
+@pytest.mark.parametrize("ab", ["2026-01-01", "2026-03-27", "2026-05-06", "2026-10-23"])      # auch über die Zeitumstellungen
+def test_kette_ohne_sprung_und_bilanz(ab):
+    k = _kette(["Spülmaschine", "E-Auto"], ab)
+    eta = k.optionen["speicher"].eta
+    voll, nach_mitternacht = {}, 0.0
+    for tag in pd.date_range(ab, periods=5):
+        e = k.rechne_tag(tag)
+        n = int((e.index.date == tag.date()).sum())
+        for o in (False, True):
+            p = e.speicher(o)
+            if o in voll:
+                stand, last = voll[o]
+                assert p.ladestand_kwh[0] == pytest.approx(stand, abs=1e-6)                   # 0 Uhr = 24 Uhr am Vortag
+                assert e.vortag_kw[o][:n].sum() == pytest.approx(last.sum())                  # Last nach Mitternacht kommt an
+            assert np.diff(p.ladestand_kwh) == pytest.approx((eta * p.laden_kw - p.entladen_kw / eta) / 4, abs=1e-5)
+            bezug, einspeisung = e.netz_kw(o)
+            last = e.basis_kw(o) + sum(e.lastgang_kw(o).values())
+            assert last + p.laden_kw + einspeisung == pytest.approx(e.pv(o) + p.entladen_kw + bezug, abs=1e-5)
+            voll[o] = p.ladestand_kwh[n], sum(e.lastgang_kw(o).values())[n:]
+        nach_mitternacht += voll[True][1].sum()
+    assert nach_mitternacht > 0                                                               # sonst prüft der Test nichts
+
+
+def test_kette_gleicher_ladestand_egal_welcher_tag():
+    """Der Ladestand am 08.05. um 0 Uhr ist gleich, ob der 07.05. oder der 08.05. gewählt ist."""
+    from dene_shift.auswertung import tag_konkret
+    k = _kette(["Spülmaschine"], "2026-05-04")
+    t7, t8 = pd.Timestamp("2026-05-07"), pd.Timestamp("2026-05-08")
+    start = {t: k.start(t) for t in (t7, t8)}
+    e7, e8 = (tag_konkret(k.preis, k.last_kw, k.geraete(t), t, vortag=start[t], **k.optionen) for t in (t7, t8))
+    assert e7.speicher(True).ladestand_kwh[96] == pytest.approx(e8.speicher(True).ladestand_kwh[0], abs=1e-6)
+    assert e7.speicher(False).ladestand_kwh[96] == pytest.approx(e8.speicher(False).ladestand_kwh[0], abs=1e-6)
+
+
+def test_startwert_schattenpreis_handrechnung():
+    """Leerer Start, danach fester Startwert: eine kWh im Speicher spart 40 ct x eta Netzbezug."""
+    from dene_shift.optimierung import optimiere
+    from dene_shift.speicher import Speicher
+    def rechne(start):
+        return optimiere(np.array([40, 40, 40, 40.0]), [], [], np.array([4, 4, 4, 4.0]), None, speicher=Speicher(5, 5, 0.81),
+                         n_plan=4, mitternacht=2, start_kwh=start)
+    assert rechne(0.0).speicher.entladen_kw.sum() == pytest.approx(0)
+    o = rechne(2.0)
+    assert o.speicher.ladestand_kwh[0] == pytest.approx(2) and o.speicherwert_ct == pytest.approx((36, 36))
+
+
+def test_solver_fahrplan_gueltig_26_mai():
+    """An diesem Tag lieferte CBC mit Vorverarbeitung einen Fahrplan, der einen leeren Speicher entlädt."""
+    k = _kette(["Spülmaschine"], "2026-05-26")
+    p = k.rechne_tag(pd.Timestamp("2026-05-26")).speicher(True)
+    eta = k.optionen["speicher"].eta
+    assert np.diff(p.ladestand_kwh) == pytest.approx((eta * p.laden_kw - p.entladen_kw / eta) / 4, abs=1e-5)
+
+
+def test_letzter_preistag_mit_startwert():
+    """22.12.: Der Folgetag hat keine Preise. Der Ladestand um 24 Uhr behält trotzdem einen Wert."""
+    from dene_shift.auswertung import tag_konkret
+    from dene_shift.tageskosten import kosten_dynamisch
+    t = pd.Timestamp("2026-12-22")
+    k = _kette(["Spülmaschine"], t)
+    e = tag_konkret(k.preis, k.last_kw, k.geraete(t), t, vortag=k.start(t), **k.optionen)
+    assert e.speicherwert_ct[1] > 10
+    assert all(np.isfinite(sum(kosten_dynamisch(e, t, o, 0).values())) for o in (False, True))
