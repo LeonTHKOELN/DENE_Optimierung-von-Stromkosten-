@@ -92,6 +92,7 @@ Energiebilanz je Viertelstunde: **Haushalt + Geräte + Laden − PV − Entladen
 | Größe | Wert | Herkunft |
 |---|---|---|
 | Nutzbare Kapazität | 10 kWh, in der App 1 bis 30 kWh | Festlegung der Gruppe; Obergrenze nach Orth et al. 2022 (HTW Berlin): 1,5 kWh je kWp und je 1.000 kWh Verbrauch |
+| Ladegrenzen | untere und obere Grenze für den Ladestand einstellbar, z. B. 1 und 9 kWh; Standard: 0 und volle Kapazität | in der App |
 | Leistung | 0,5 kW je kWh, also 5 kW | Daten-Logbuch, Batterie SFH28: 2,5 kW zu 5 kWh |
 | Wirkungsgrad | 90 % für Laden und Entladen zusammen | Annahme, Größenordnung aus HTW Berlin/aquu 2026, S. 17–20; Stute et al. 2024: 95 % |
 
@@ -99,14 +100,14 @@ Energiebilanz je Viertelstunde: **Haushalt + Geräte + Laden − PV − Entladen
 - **Optimiert:** Das MILP plant Laden und Entladen zusammen mit den Geräten.
 - **Nur PV-Strom:** Der Speicher lädt nur PV-Überschuss (wie Stute et al. 2024). Ohne PV-Anlage bleibt er aus. Mit der Option „Auch aus dem
   Netz laden“ darf die Optimierung auch Netzstrom laden, außer während einer § 14a-Dimmung. In der Jahresrechnung
-  mit PV spart das 27 € mehr (nur Haushalt) bzw. 29 € (mit E-Auto ab 18 Uhr). Während der Dimmung lädt der
+  mit PV spart das 27 € mehr (nur Haushalt) bzw. 29 € (mit E-Auto ab 18 Uhr), ohne Ladegrenzen gerechnet. Während der Dimmung lädt der
   Speicher nur, wenn das Haus keinen Netzstrom bezieht.
 - **Erst selbst verbrauchen, dann speichern (Regel der Gruppe):** In jeder Viertelstunde deckt PV-Strom zuerst Haushalt und Geräte, nur der
   Überschuss lädt den Speicher. Haushaltsgeräte starten nur, wenn der PV-Überschuss für das ganze Programm reicht. Gibt es im Zeitfenster
   keine solche Zeit, zählt nur der Preis. Jedes Gerät wird einzeln geprüft. Für das flexible Laden des E-Autos gibt es keine Startzeit,
   dort gilt nur die Regel je Viertelstunde. Ohne Speicher gilt die Startregel nicht.
 - **Keine Einspeisung** aus dem Speicher, nie gleichzeitig laden und entladen.
-- **Verkettete Tage:** Am 01.01. ist der Speicher leer. Er plant über Tag und Folgetag, übernommen wird nur der erste Tag. Sein Ladestand
+- **Verkettete Tage:** Am 01.01. steht der Speicher an der unteren Ladegrenze (Standard: leer). Er plant über Tag und Folgetag, übernommen wird nur der erste Tag. Sein Ladestand
   um 24 Uhr ist der feste Startwert des nächsten Tages. So nutzt er keinen Strom, der erst später geladen wird. Jeder Tarif hat eine
   eigene Kette.
 - **Ende der Planung:** Strom, der am Ende des Folgetags übrig wäre, zählt mit dem mittleren Strompreis beider Tage × Wirkungsgrad beim

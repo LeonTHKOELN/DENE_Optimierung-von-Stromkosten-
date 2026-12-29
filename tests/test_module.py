@@ -805,3 +805,38 @@ def test_dimmung_begrenzt_wallbox_und_speicher_zusammen(tag):
     assert steuve[gedimmt].max() <= 4.2 + 1e-4
     assert np.minimum(e.speicher_opt.laden_kw, e.netz_kw(True)[0])[gedimmt].max() < 1e-3
     assert np.minimum(e.speicher_opt.laden_kw, e.netz_kw(True)[0])[~gedimmt].max() > 1        # sonst bleibt Netzladen erlaubt
+
+
+@pytest.mark.parametrize("netzladen", [False, True])
+def test_ladegrenzen_werden_eingehalten(netzladen):
+    from dene_shift.speicher import Speicher
+    k = _kette(["Spülmaschine", "E-Auto"], speicher=Speicher(netzladen=netzladen, min_kwh=1, max_kwh=9))
+    tage = [k.rechne_tag(t) for t in pd.date_range("2026-01-01", periods=4)]
+    k.starts = k.starts[:1] * pd.Timestamp("2026-06-20").day_of_year
+    tage += [k.rechne_tag(t) for t in pd.date_range("2026-06-20", periods=3)]
+    for o in (False, True):
+        stand = np.concatenate([e.speicher(o).ladestand_kwh for e in tage])
+        assert tage[0].speicher(o).ladestand_kwh[0] == pytest.approx(1)                 # 01.01.: untere Grenze
+        assert stand.min() == pytest.approx(1, abs=1e-5) and stand.max() == pytest.approx(9, abs=1e-5)
+
+
+def test_ladegrenzen_ungueltig():
+    from dene_shift.speicher import Speicher
+    for grenzen in ((9, 1), (-1, 9), (1, 11)):
+        with pytest.raises(ValueError):
+            Speicher(10, 5, min_kwh=grenzen[0], max_kwh=grenzen[1])
+
+
+def test_app_ladegrenzen():
+    from datetime import date
+    app = _app()
+    for schalter in ("pv_an", "speicher_an"):
+        app.toggle(key=schalter).set_value(True)
+    app.date_input(key="tag").set_value(date(2026, 1, 8)).run()
+    assert not app.exception and app.slider(key="ladegrenzen_10").value == (0.0, 10.0)
+    app.slider(key="ladegrenzen_10").set_value((1.0, 9.0)).run()
+    assert not app.exception and any("8,0 kWh nutzbar, 5,0 kW" in c.value for c in app.caption)
+    kacheln = {m.label: m for m in app.metric}
+    assert 1 <= float(kacheln["Ladestand um 24 Uhr"].value.split()[0].replace(",", ".")) <= 9
+    app.number_input(key="speicher_kwh").set_value(5.0).run()              # kleinere Kapazität: Grenzen wieder voll
+    assert not app.exception and app.slider(key="ladegrenzen_5").value == (0.0, 5.0)

@@ -33,7 +33,7 @@ teurer ist als die Vergütung; sonst wäre beides zugleich ohnehin unwirtschaftl
 
 Mit Batteriespeicher (``speicher.py``) steht in derselben Bilanz links zusätzlich + l[t] - d[t] (Laden, Entladen):
 
-    E[t+1] = E[t] + (eta · l[t] - d[t] / eta) · Δt,   0 ≤ E[t] ≤ Kapazität,   E[Ende] = E[Anfang]
+    E[t+1] = E[t] + (eta · l[t] - d[t] / eta) · Δt,   untere ≤ E[t] ≤ obere Ladegrenze,   E[Ende] = E[Anfang]
     l[t] ≤ P · (1 - x[t]),  d[t] ≤ P · x[t],  e[t] ≤ PV[t] · (1 - x[t])       x[t] ∈ {0, 1}: entlädt
 
 Wer entlädt, speist nicht ein: Speicherstrom bleibt im Haus. Ohne ``netzladen`` gilt zusätzlich b[t] ≤ M · x[t]: Solange
@@ -135,7 +135,7 @@ def _starts_mit_pv(starts: list[int], profil_kw: np.ndarray, ueberschuss_kw: np.
 
 def _speicher_variablen(m: pulp.LpProblem, sp: Speicher, preis: np.ndarray, n_plan: int, start_kwh: float | None = None) -> tuple[list[tuple], list]:
     """Laden, Entladen und Ladestand mit allen Grenzen. Nach ``n_plan`` Schritten ruht der Speicher."""
-    stand = [pulp.LpVariable(f"soc_{t}", 0, sp.kapazitaet_kwh) for t in range(n_plan + 1)]
+    stand = [pulp.LpVariable(f"soc_{t}", sp.min_kwh, sp.obergrenze_kwh) for t in range(n_plan + 1)]
     schritte = []
     for t in range(len(preis)):
         if t >= n_plan:
@@ -151,7 +151,7 @@ def _speicher_variablen(m: pulp.LpProblem, sp: Speicher, preis: np.ndarray, n_pl
     if start_kwh is None:
         m += stand[n_plan] == stand[0], "Ladestand_Ende_gleich_Anfang"
     else:
-        m += stand[0] == min(max(start_kwh, 0.0), sp.kapazitaet_kwh), "Ladestand_Anfang"
+        m += stand[0] == sp.begrenze(start_kwh), "Ladestand_Anfang"
     return schritte, stand
 
 

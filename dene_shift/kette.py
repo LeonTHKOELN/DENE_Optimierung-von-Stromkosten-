@@ -1,6 +1,6 @@
 """Verkettung der Tage mit Batteriespeicher.
 
-Am 01.01. ist der Speicher leer. Geplant wird immer über Tag und Folgetag, übernommen wird nur der erste Tag. Sein
+Am 01.01. steht der Speicher an der unteren Ladegrenze (ohne Angabe: leer). Geplant wird immer über Tag und Folgetag, übernommen wird nur der erste Tag. Sein
 Ladestand um 24 Uhr ist der feste Startwert des nächsten Tages. Läuft ein Gerät erst nach Mitternacht, gehört seine Last
 zum nächsten Tag. So kann der Speicher keinen Strom nutzen, der erst später geladen wird. Strom, der am Ende des Folgetags
 noch im Speicher wäre, zählt bei der Planung mit dem mittleren Strompreis (``optimierung.py``).

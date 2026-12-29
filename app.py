@@ -149,13 +149,18 @@ with st.sidebar:
     if st.toggle(f"Batteriespeicher ({KAPAZITAET_KWH:g} kWh)", value=False, key="speicher_an",
                  help="Speichert PV-Überschuss für später. Der Speicher versorgt nur das Haus und speist nichts ins Netz ein. "
                       "Anschaffungskosten sind nicht enthalten."):
-        kapazitaet = st.number_input("Nutzbare Kapazität (kWh)", 1.0, 30.0, KAPAZITAET_KWH, 1.0, key="speicher_kwh",
+        kapazitaet = st.number_input("Kapazität (kWh)", 1.0, 30.0, KAPAZITAET_KWH, 1.0, key="speicher_kwh",
                                      help="Lade- und Entladeleistung wachsen mit: 0,5 kW je kWh (Daten-Logbuch, SFH28).")
+        # Kapazität im Schlüssel: Eine neue Kapazität setzt die Grenzen auf den vollen Bereich zurück
+        unten, oben = st.slider("Ladegrenzen (kWh)", 0.0, kapazitaet, (0.0, kapazitaet), 0.5, format="%.1f",
+                                key=f"ladegrenzen_{kapazitaet:g}",
+                                help="Untere und obere Grenze für den Ladestand, z. B. 1 und 9 kWh. Unter die untere Grenze "
+                                     "entlädt der Speicher nie, über die obere lädt er nie. Die Leistung bleibt gleich.")
         netzladen = st.checkbox("Auch aus dem Netz laden", value=False, key="netzladen",
                                 help="Aus: der Speicher lädt nur PV-Überschuss (wie Stute et al. 2024). An: die Optimierung "
                                      "darf auch billigen Netzstrom laden, außer während einer § 14a-Dimmung.")
-        speicher = Speicher(kapazitaet, kapazitaet * C_RATE, netzladen=netzladen)
-        st.caption(f"{speicher.leistung_kw:.1f} kW, Wirkungsgrad {WIRKUNGSGRAD_GESAMT:.0%}".replace(".", ","))
+        speicher = Speicher(kapazitaet, kapazitaet * C_RATE, netzladen=netzladen, min_kwh=unten, max_kwh=oben)
+        st.caption(f"{oben - unten:.1f} kWh nutzbar, {speicher.leistung_kw:.1f} kW, Wirkungsgrad {WIRKUNGSGRAD_GESAMT:.0%}".replace(".", ","))
         if not pv_an and not netzladen:
             st.info("Ohne PV-Anlage hat der Speicher nichts zu laden und bleibt aus.")
             speicher = None
@@ -560,6 +565,10 @@ if speicher:
                   hovertemplate="%{y:.1f} kWh", secondary_y=True)
     f.add_scatter(x=xs, y=plan_ref.ladestand_kwh, name="Ladestand wie geplant",
                   line=dict(color="#111", width=1.2, dash="dash"), hovertemplate="%{y:.1f} kWh", secondary_y=True)
+    for grenze, titel in ((speicher.min_kwh, "Untere Ladegrenze"), (speicher.obergrenze_kwh, "Obere Ladegrenze")):
+        if 0 < grenze < speicher.kapazitaet_kwh:
+            f.add_scatter(x=[xs[0], xs[-1]], y=[grenze, grenze], name=titel, mode="lines", hoverinfo="skip",
+                          line=dict(color="#dc2626", width=1, dash="dot"), secondary_y=True)
     f.update_layout(height=340, hovermode="x unified", legend=dict(orientation="h", y=-0.3), margin=dict(t=10, l=10, r=10, b=10))
     f.update_xaxes(title_text="Uhrzeit (Ortszeit, Tag und Folgetag)")
     gleiche_zeitachse(f)
@@ -614,12 +623,12 @@ with st.expander("So wird gerechnet"):
 - **Wettervorhersage:** Sie reicht 24 Stunden. Der Rechner plant um 0 Uhr und kennt den PV-Ertrag nur für den gewählten Tag. Für den Folgetag
   erwartet er je Uhrzeit den Durchschnitt der letzten sieben Tage. Mit Speicher wird am nächsten Tag mit dem dann bekannten Wetter neu geplant.
   Die Vorhersage für den gewählten Tag gilt als fehlerfrei, die Ersparnis ist also eher zu hoch.
-- **Batteriespeicher** (wenn eingeschaltet): {KAPAZITAET_KWH:g} kWh nutzbar, 0,5 kW je kWh, Wirkungsgrad {WIRKUNGSGRAD_GESAMT:.0%} für Laden und
+- **Batteriespeicher** (wenn eingeschaltet): {KAPAZITAET_KWH:g} kWh, 0,5 kW je kWh, untere und obere Ladegrenze einstellbar, Wirkungsgrad {WIRKUNGSGRAD_GESAMT:.0%} für Laden und
   Entladen zusammen. Solarstrom geht zuerst in den eigenen Verbrauch und
   erst danach in den Speicher: In jeder Viertelstunde lädt nur der Überschuss. Haushaltsgeräte starten nur, wenn der PV-Überschuss für das ganze
   Programm reicht. Gibt es im Zeitfenster keine solche Zeit, zählt nur der Preis. „Wie geplant“ entlädt er, sobald das Haus Strom braucht, optimiert dann, wenn es am
-  meisten spart. Mit „Auch aus dem Netz laden“ darf die Optimierung auch billigen Netzstrom laden, außer während einer § 14a-Dimmung. Er speist nichts ein. Die Tage sind verkettet: Am 01.01. ist er
-  leer, danach beginnt jeder Tag mit dem Ladestand vom Ende des Vortags. Er plant über Tag und Folgetag, übernommen wird nur der erste Tag.
+  meisten spart. Mit „Auch aus dem Netz laden“ darf die Optimierung auch billigen Netzstrom laden, außer während einer § 14a-Dimmung. Er speist nichts ein. Die Tage sind verkettet: Am 01.01. steht er
+  an der unteren Ladegrenze, danach beginnt jeder Tag mit dem Ladestand vom Ende des Vortags. Er plant über Tag und Folgetag, übernommen wird nur der erste Tag.
   Strom, der am Ende des Folgetags übrig wäre, zählt bei der Planung mit dem mittleren Strompreis beider Tage. In der Tagesansicht laufen die
   gewählten Geräte dabei jeden Tag. Läuft ein Gerät vom Vortag nach Mitternacht noch, erscheint es im Diagramm als „Geräte vom Vortag“, seine Kosten zählen zum Vortag.
   Liegt um 24 Uhr mehr Strom im Speicher als um 0 Uhr, wird das gutgeschrieben, sonst abgezogen. Wert je kWh: so viel, wie eine
