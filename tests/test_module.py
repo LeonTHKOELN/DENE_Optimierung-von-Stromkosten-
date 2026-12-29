@@ -783,3 +783,25 @@ def test_startregel_pv_vor_speicher():
         return int(np.argmax(o.last_kw[g.name]))
     assert start([0, 2, 0, 0]) == 1
     assert start([0, 0, 0.5, 0]) in (2, 3) and start([0, 0, 0, 0]) == 3
+
+
+@pytest.mark.parametrize("tag", ["2026-04-26", "2026-05-08"])
+def test_dimmung_begrenzt_wallbox_und_speicher_zusammen(tag):
+    """Wallbox und Speicher dürfen denselben PV-Überschuss nicht doppelt nutzen (am 26.04. waren es 9,2 statt 4,2 kW)."""
+    from dene_shift.auswertung import Uebertrag, tag_konkret
+    from dene_shift.geraete import eauto
+    from dene_shift.netz import dimm_profil
+    from dene_shift.speicher import Speicher
+    t = pd.Timestamp(tag)
+    k = _kette([], speicher=Speicher(netzladen=True))
+    idx = k.preis.index[(k.preis.index.date >= t.date()) & (k.preis.index.date <= (t + pd.Timedelta(days=1)).date())]
+    deckel = dimm_profil(idx, pd.Timestamp(f"{tag} 12:00", tz=idx.tz), 2, 4.2)
+    auto = replace(eauto(200), standard_start="11:00", flex_stunden=5.0)
+    e = tag_konkret(k.preis, k.last_kw, [auto], t, vortag=Uebertrag(), steuve_grenze_kw=deckel, **k.optionen)
+    assert e.status == "Optimal"
+    gedimmt = np.isfinite(deckel)
+    ueberschuss = np.maximum(e.pv(True) - e.basis_kw(True), 0)
+    steuve = e.lastgang_kw(True)["E-Auto"] + e.speicher_opt.laden_kw - ueberschuss
+    assert steuve[gedimmt].max() <= 4.2 + 1e-4
+    assert np.minimum(e.speicher_opt.laden_kw, e.netz_kw(True)[0])[gedimmt].max() < 1e-3
+    assert np.minimum(e.speicher_opt.laden_kw, e.netz_kw(True)[0])[~gedimmt].max() > 1        # sonst bleibt Netzladen erlaubt

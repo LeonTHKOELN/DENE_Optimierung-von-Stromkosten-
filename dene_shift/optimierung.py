@@ -38,7 +38,8 @@ Mit Batteriespeicher (``speicher.py``) steht in derselben Bilanz links zusätzli
 
 Wer entlädt, speist nicht ein: Speicherstrom bleibt im Haus. Ohne ``netzladen`` gilt zusätzlich b[t] ≤ M · x[t]: Solange
 der Speicher lädt, gibt es keinen Netzbezug, er bekommt also nur PV-Überschuss. Mit ``netzladen`` darf er auch Netzstrom
-laden, außer während einer § 14a-Dimmung. Bei negativem Endpreis wählt das Modell mit Speicher selbst, wie viel PV-Leistung es
+laden, außer während einer § 14a-Dimmung: Dort gilt b[t] ≤ M · x[t] ebenfalls, damit Wallbox und Speicher denselben
+PV-Überschuss nicht doppelt nutzen. Bei negativem Endpreis wählt das Modell mit Speicher selbst, wie viel PV-Leistung es
 nutzt (0 bis PV[t]), statt die Anlage immer ganz abzuregeln.
 
 Der Wert des Stroms, der um Mitternacht im Speicher ist, ist der Schattenpreis der Ladestandsgleichung: So viele ct spart
@@ -94,7 +95,7 @@ def _netzbilanz(m: pulp.LpProblem, preis: np.ndarray, last_ausdruck: dict[str, l
                 grundlast_kw: np.ndarray, pv_kw: np.ndarray, verguetung_ct: np.ndarray,
                 grenze_kw: float | None, laden: dict[int, tuple],
                 speicher: list[tuple] | None = None, speicher_kw: float = 0.0,
-                netzladen: bool = True) -> dict[int, pulp.LpVariable]:
+                netzladen: np.ndarray | None = None) -> dict[int, pulp.LpVariable]:
     """Zielfunktion und Energiebilanz am Hausanschluss mit PV-Anlage. Siehe Moduldocstring."""
     kosten, pv_wahl = [], {}
     pmax_geraete = sum(g.hoechstleistung_kw for g in geraete)
@@ -109,7 +110,7 @@ def _netzbilanz(m: pulp.LpProblem, preis: np.ndarray, last_ausdruck: dict[str, l
         m += last + l_sp - d_sp + float(grundlast_kw[t]) - pv == bezug - einspeisung, f"Bilanz_{t}"
         if x_sp is not None and pv_kw[t] > 0:
             m += einspeisung <= float(pv_kw[t]) * (1 - x_sp), f"Kein_Speicherstrom_ins_Netz_{t}"
-        if x_sp is not None and not netzladen:
+        if x_sp is not None and not netzladen[t]:
             m += bezug <= float(grundlast_kw[t] + pmax_geraete) * x_sp, f"Kein_Netzladen_{t}"
         if pv_kw[t] > 0 and preis[t] <= verguetung_ct[t] + 1e-9:
             u = pulp.LpVariable(f"u_{t}", cat="Binary")
@@ -132,8 +133,7 @@ def _starts_mit_pv(starts: list[int], profil_kw: np.ndarray, ueberschuss_kw: np.
     return [s for s in starts if (ueberschuss_kw[s:s + d] >= profil_kw - 1e-9).all()]
 
 
-def _speicher_variablen(m: pulp.LpProblem, sp: Speicher, preis: np.ndarray, pv_kw: np.ndarray, grundlast_kw: np.ndarray,
-                        n_plan: int, dimmung: np.ndarray | None, start_kwh: float | None = None) -> tuple[list[tuple], list]:
+def _speicher_variablen(m: pulp.LpProblem, sp: Speicher, preis: np.ndarray, n_plan: int, start_kwh: float | None = None) -> tuple[list[tuple], list]:
     """Laden, Entladen und Ladestand mit allen Grenzen. Nach ``n_plan`` Schritten ruht der Speicher."""
     stand = [pulp.LpVariable(f"soc_{t}", 0, sp.kapazitaet_kwh) for t in range(n_plan + 1)]
     schritte = []
@@ -146,8 +146,6 @@ def _speicher_variablen(m: pulp.LpProblem, sp: Speicher, preis: np.ndarray, pv_k
         x = pulp.LpVariable(f"x_{t}", cat="Binary")
         m += laden <= sp.leistung_kw * (1 - x), f"Laden_{t}"
         m += entladen <= sp.leistung_kw * x, f"Entladen_{t}"
-        if dimmung is not None and np.isfinite(dimmung[t]):
-            m += laden <= float(max(pv_kw[t] - grundlast_kw[t], 0)), f"Dimmung_Speicher_{t}"
         m += stand[t + 1] == stand[t] + DT_H * (sp.eta * laden - entladen * (1 / sp.eta)), f"Ladestand_{t}"
         schritte.append((laden, entladen, x))
     if start_kwh is None:
@@ -230,10 +228,13 @@ def optimiere(preis_ct: np.ndarray, geraete: list[Geraet], fenster: list[Fenster
     if pv_kw is not None:
         preis_pv = np.where(np.isfinite(preis_ct), preis, 1e3)
         if speicher is not None:
-            sp_schritte, sp_stand = _speicher_variablen(m, speicher, preis_pv, pv_kw, grundlast_kw, n_plan, steuve_grenze_kw, start_kwh)
+            sp_schritte, sp_stand = _speicher_variablen(m, speicher, preis_pv, n_plan, start_kwh)
+            netzladen = np.full(n, speicher.netzladen)
+            if steuve_grenze_kw is not None:            # während der Dimmung lädt der Speicher keinen Netzstrom
+                netzladen &= ~np.isfinite(steuve_grenze_kw)
         pv_wahl = _netzbilanz(m, preis_pv, last_ausdruck, geraete, grundlast_kw, pv_kw, verguetung_ct, grenze_kw, laden,
                     sp_schritte if speicher is not None else None, speicher.leistung_kw if speicher else 0.0,
-                              speicher.netzladen if speicher else True)
+                              netzladen if speicher is not None else None)
         if speicher is not None and start_kwh is not None:
             bekannt = np.asarray(preis_ct, dtype=float)[:n_plan]
             restwert = max(float(np.nanmean(bekannt)), 0.0) * speicher.eta

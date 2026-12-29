@@ -98,8 +98,9 @@ Energiebilanz je Viertelstunde: **Haushalt + Geräte + Laden − PV − Entladen
 - **Wie geplant:** lädt nur PV-Überschuss und entlädt bei Bedarf, ohne auf den Preis zu achten.
 - **Optimiert:** Das MILP plant Laden und Entladen zusammen mit den Geräten.
 - **Nur PV-Strom:** Der Speicher lädt nur PV-Überschuss (wie Stute et al. 2024). Ohne PV-Anlage bleibt er aus. Mit der Option „Auch aus dem
-  Netz laden“ darf die Optimierung auch Netzstrom laden, außer während einer § 14a-Dimmung. In einer Jahressimulation sparte das 24 €
-  mehr (nur Haushalt) bzw. 36 € (mit E-Auto ab 18 Uhr), jeweils rund 6 % (gerechnet vor der Verkettung der Tage).
+  Netz laden“ darf die Optimierung auch Netzstrom laden, außer während einer § 14a-Dimmung. In der Jahresrechnung
+  mit PV spart das 27 € mehr (nur Haushalt) bzw. 29 € (mit E-Auto ab 18 Uhr). Während der Dimmung lädt der
+  Speicher nur, wenn das Haus keinen Netzstrom bezieht.
 - **Erst selbst verbrauchen, dann speichern (Regel der Gruppe):** In jeder Viertelstunde deckt PV-Strom zuerst Haushalt und Geräte, nur der
   Überschuss lädt den Speicher. Haushaltsgeräte starten nur, wenn der PV-Überschuss für das ganze Programm reicht. Gibt es im Zeitfenster
   keine solche Zeit, zählt nur der Preis. Jedes Gerät wird einzeln geprüft. Für das flexible Laden des E-Autos gibt es keine Startzeit,
