@@ -567,7 +567,7 @@ if wp:
     st.subheader("Wärmepumpe")
     st.caption("Dargestellt für den dynamischen Tarif. Die Optimierung heizt vor, wenn Strom billig ist oder die Sonne scheint, und lässt das "
                "Haus in teuren Stunden abkühlen. „Wie geplant“ hält ein Thermostat "
-               + f"{wp.soll:.1f} °C. Am Folgetag gilt die Außentemperatur des gewählten Tages als Erwartung.".replace(".", ",", 1))
+               + f"{wp.soll:.1f} °C. Am Folgetag gilt die Außentemperatur des gewählten Tages als Erwartung. Er ist nur grob geplant und wird am nächsten Tag neu gerechnet.".replace(".", ",", 1))
     heute = np.asarray(erg.index.date == tag)
     n_heute = int(heute.sum())
     b_ref, b_opt = erg.wp_ref, erg.wp_opt
@@ -575,19 +575,22 @@ if wp:
     def zahl(wert: float, einheit: str) -> str:
         return f"{wert:.1f} {einheit}".replace(".", ",")
 
-    q = st.columns(4)
+    q = st.columns(5)
     for spalte, titel, werte, einheit, hilfe in (
             (q[0], "Strom", [b.strom_kw[heute].sum() / 4 for b in (b_ref, b_opt)], "kWh", "Heizen, Warmwasser und Heizstab"),
-            (q[1], "davon Heizstab", [b.stab_kw[heute].sum() / 4 for b in (b_ref, b_opt)], "kWh", "Macht aus 1 kWh Strom nur 1 kWh Wärme"),
-            (q[2], "Ø Raumtemperatur", [b.raum_c[:n_heute].mean() for b in (b_ref, b_opt)], "°C",
+            (q[1], "davon Warmwasser", [b.ww_kw[heute].sum() / 4 for b in (b_ref, b_opt)], "kWh",
+             "Warmwasser wird das ganze Jahr gebraucht. Deshalb läuft die Wärmepumpe auch im Sommer."),
+            (q[2], "davon Heizstab", [b.stab_kw[heute].sum() / 4 for b in (b_ref, b_opt)], "kWh", "Macht aus 1 kWh Strom nur 1 kWh Wärme"),
+            (q[3], "Ø Raumtemperatur", [b.raum_c[:n_heute].mean() for b in (b_ref, b_opt)], "°C",
              "Ist es im Mittel kühler, kommt ein Teil der Ersparnis daher und nicht vom Verschieben."),
-            (q[3], "Raumtemperatur um 24 Uhr", [b.raum_c[n_heute] for b in (b_ref, b_opt)], "°C",
+            (q[4], "Raumtemp. um 24 Uhr", [b.raum_c[n_heute] for b in (b_ref, b_opt)], "°C",
              "Mehr oder weniger Wärme als um 0 Uhr (Raum und Warmwasser) zählt in den Tageskosten mit dem Strom, den sie am Folgetag "
              "kostet: " + euro(waermeaenderung_ct(erg, tag, True), True) + ".")):
         spalte.metric(titel, zahl(werte[1], einheit), f"wie geplant {zahl(werte[0], einheit)}", delta_color="off", delta_arrow="off", help=hilfe)
     f = make_subplots(specs=[[{"secondary_y": True}]])
-    f.add_scatter(x=x, y=b_opt.strom_kw - b_opt.stab_kw, name="Wärmepumpe optimiert", stackgroup="w", fillcolor=FARBEN[WAERMEPUMPE],
+    f.add_scatter(x=x, y=b_opt.strom_kw - b_opt.stab_kw - b_opt.ww_kw, name="Heizen optimiert", stackgroup="w", fillcolor=FARBEN[WAERMEPUMPE],
                   line=dict(width=0, shape="hv"))
+    f.add_scatter(x=x, y=b_opt.ww_kw, name="Warmwasser optimiert", stackgroup="w", fillcolor="#0e9aa7", line=dict(width=0, shape="hv"))
     if b_opt.stab_kw.max() > 1e-3:
         f.add_scatter(x=x, y=b_opt.stab_kw, name="Heizstab optimiert", stackgroup="w", fillcolor="#7f1d1d", line=dict(width=0, shape="hv"))
     f.add_scatter(x=x, y=b_ref.strom_kw, name="Leistung wie geplant", line=dict(color="#888", width=1, dash="dot", shape="hv"))

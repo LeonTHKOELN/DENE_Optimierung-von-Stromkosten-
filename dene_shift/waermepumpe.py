@@ -71,6 +71,7 @@ class Betrieb:
     """Fahrplan. Leistungen in kW je Viertelstunde, Temperatur und Speicher am Anfang jeder Viertelstunde (ein Wert mehr)."""
     strom_kw: np.ndarray                    # Wärmepumpe und Heizstab zusammen
     stab_kw: np.ndarray
+    ww_kw: np.ndarray                       # davon Strom für Warmwasser
     raum_c: np.ndarray
     wasser_kwh: np.ndarray
     an: np.ndarray
@@ -142,7 +143,7 @@ def raum_danach(raum_c: float, waerme_kw: float, u: Umgebung, t: int) -> float:
 def thermostat(u: Umgebung, soll_c: float, start: Zustand = Zustand(), grenze_kw: np.ndarray | None = None) -> Betrieb:
     """Referenz „wie geplant“: hält ``soll_c``, lädt Warmwasser nach, sobald der Speicher halb leer ist."""
     n, voll = len(u.aussen_c), P["wasserspeicher_kwh"]
-    strom, stab, an = np.zeros(n), np.zeros(n), np.zeros(n)
+    strom, stab, ww, an = np.zeros(n), np.zeros(n), np.zeros(n), np.zeros(n)
     raum, wasser = np.zeros(n + 1), np.zeros(n + 1)
     raum[0] = soll_c if start.raum_c is None else start.raum_c
     wasser[0] = voll / 2 if start.wasser_kwh is None else start.wasser_kwh
@@ -157,7 +158,9 @@ def thermostat(u: Umgebung, soll_c: float, start: Zustand = Zustand(), grenze_kw
         q = q_ww = 0.0
         if not muss_aus and laedt and frei >= u.q_min[t]:
             q_ww = min(u.q_max_ww[t], frei, grenze[t] * u.cop_ww[t])
-            strom[t] = q_ww / u.cop_ww[t]
+            if not zuletzt:         # auf zwei Viertelstunden verteilen, sonst müsste sie danach 15 min heizen (Mindestlaufzeit)
+                q_ww = min(q_ww, max(frei / 2, u.q_min[t]))
+            strom[t] = ww[t] = q_ww / u.cop_ww[t]
         elif not muss_aus and (fehlt > 0 or muss_an):
             q = min(max(fehlt, u.q_min[t]), u.q_max[t], grenze[t] * u.cop[t])
             stab[t] = min(max(fehlt - q, 0), P["heizstab_kw"], max(grenze[t] - q / u.cop[t], 0))
@@ -167,7 +170,7 @@ def thermostat(u: Umgebung, soll_c: float, start: Zustand = Zustand(), grenze_kw
         wasser[t + 1] = max(wasser[t] + DT_H * (q_ww - u.zapfung_kw[t]), 0.0)
         laedt = laedt and wasser[t + 1] < voll - u.q_min[t] * DT_H
         vor, zuletzt = zuletzt, int(an[t])
-    return Betrieb(strom, stab, raum, wasser, an)
+    return Betrieb(strom, stab, ww, raum, wasser, an)
 
 
 def waermewert_ct(u: Umgebung, soll_c: float, preis_ct: np.ndarray, morgen: np.ndarray) -> tuple[float, float]:
@@ -201,7 +204,7 @@ def variablen(m, a: Auftrag) -> tuple[list, object, Callable]:
     u, n, voll = a.u, a.n_plan, float(P["wasserspeicher_kwh"])
     raum: list = [a.wp.soll if a.start.raum_c is None else a.start.raum_c]
     wasser: list = [voll / 2 if a.start.wasser_kwh is None else min(a.start.wasser_kwh, voll)]
-    strom, stab, an, strafe = [], [], [], []
+    strom, stab, ww, an, strafe = [], [], [], [], []
     k, ua = DT_H / float(P["speicherfaehigkeit_kwh_k"]), float(P["ua_kw_k"])
     for t in range(n):
         art = pulp.LpBinary if t < a.n_heute else pulp.LpContinuous
@@ -222,7 +225,8 @@ def variablen(m, a: Auftrag) -> tuple[list, object, Callable]:
         m += t_neu <= a.wp.t_max + 30 * (1 - h) + zu_warm, f"WP_warm_{t}"
         raum.append(t_neu)
         wasser.append(s_neu)
-        strom.append(q * float(1 / u.cop[t]) + qw * float(1 / u.cop_ww[t]) + r)
+        ww.append(qw * float(1 / u.cop_ww[t]))
+        strom.append(q * float(1 / u.cop[t]) + ww[-1] + r)
         stab.append(r)
         an.append(h + w)
         strafe += [zu_kalt, zu_warm, zu_leer]
@@ -243,7 +247,7 @@ def variablen(m, a: Auftrag) -> tuple[list, object, Callable]:
         def w(x) -> np.ndarray:
             werte = [v if isinstance(v, (int, float)) else float(pulp.value(v) or 0) for v in x]
             return np.array(werte + (len(u.aussen_c) + (len(werte) == n + 1) - len(werte)) * [werte[-1] if len(werte) == n + 1 else 0.0])
-        return Betrieb(np.maximum(w(strom), 0), np.maximum(w(stab), 0), w(raum), np.maximum(w(wasser), 0), w(an))
+        return Betrieb(np.maximum(w(strom), 0), np.maximum(w(stab), 0), np.maximum(w(ww), 0), w(raum), np.maximum(w(wasser), 0), w(an))
     ruhe = len(u.aussen_c) - n              # Viertelstunden ohne Plan
     strom += ruhe * [0]
     return strom, STRAFE_CT * pulp.lpSum(strafe), lies

@@ -141,10 +141,11 @@ und den Warmwasserspeicher. Beide dienen als Wärmespeicher. Ihr Strom kommt zum
 | Uhrzeiten Warmwasser | Zapfprofil M, auf den Tagesbedarf skaliert | Verordnung (EU) Nr. 814/2013, Anhang III |
 
 - **Raumtemperatur:** T(t+1) = T(t) + Δt / C × (Wärmepumpe + Heizstab + Personen und Geräte + Sonne − UA × (T(t) − T außen))
-- **Wie geplant:** Ein Thermostat hält 20,5 °C, ohne auf den Preis zu achten.
+- **Wie geplant:** Ein Thermostat hält 20,5 °C, ohne auf den Preis zu achten. Warmwasser lädt es nach, sobald der Speicher halb leer ist.
 - **Optimiert:** Das MILP wählt die Raumtemperatur im Komfortband. Je Viertelstunde heizt die Wärmepumpe oder macht Warmwasser. Am Ende
   des Folgetags muss das Haus wieder 20,5 °C haben, sonst kühlt es zum Schluss aus.
 - **Sommer:** Über der Obergrenze ist nur das Heizen gesperrt, das Haus darf durch die Sonne wärmer werden. Gekühlt wird nicht.
+  Die Wärmepumpe läuft trotzdem mehrmals am Tag kurz, weil sie das Warmwasser macht.
 - **Wetter:** Die Außentemperatur ist für 24 Stunden bekannt. Für den Folgetag gilt die Temperatur des gewählten Tages zur selben Uhrzeit.
 - **Festpreis:** Auch er wird optimiert, denn kühlere Räume und mehr PV-Eigenverbrauch sparen dort ebenfalls.
 - **Tageskosten:** Ist das Haus um 24 Uhr wärmer als um 0 Uhr, wird das gutgeschrieben, sonst abgezogen. Wert = Strom, den dieselbe Wärme am
@@ -160,9 +161,9 @@ Ergebnis der Jahresrechnung (355 Tage, dynamischer Tarif mit Modul 3, mit Fixkos
 
 | Ausstattung | wie geplant | davon durch kühlere Räume | durch Steuerung | optimiert |
 |---|---|---|---|---|
-| Haushalt + Wärmepumpe | 2.520 € | −167 € | −219 € | 2.134 € |
-| dazu PV und Speicher | 1.081 € | −131 € | −233 € | 717 € |
-| dazu E-Auto | 1.693 € | −145 € | −512 € | 1.037 € |
+| Haushalt + Wärmepumpe | 2.505 € | −170 € | −201 € | 2.134 € |
+| dazu PV und Speicher | 1.078 € | −132 € | −229 € | 717 € |
+| dazu E-Auto | 1.690 € | −146 € | −508 € | 1.037 € |
 
 ### Jahresrechnung
 

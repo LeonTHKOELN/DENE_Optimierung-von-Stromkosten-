@@ -871,6 +871,20 @@ def test_wp_jahresverbrauch_wie_im_logbuch():
     assert b.raum_c.min() > 20 and b.wasser_kwh.min() >= 0
 
 
+def test_wp_thermostat_heizt_im_sommer_nicht():
+    """Früher heizte das Thermostat nach dem Warmwasser wegen der Mindestlaufzeit kurz weiter, auch bei 28 °C im Haus."""
+    from dene_shift.waermepumpe import P, WETTER, thermostat, umgebung
+    w = WETTER.dropna()
+    u = umgebung(w.index, w["aussen_c"].to_numpy(), w["strahlung"].to_numpy())
+    for soll in (19.0, 20.5):
+        b = thermostat(u, soll)
+        heizen = np.diff(b.raum_c) * P["speicherfaehigkeit_kwh_k"] * 4 - u.gewinne_kw + P["ua_kw_k"] * (b.raum_c[:-1] - u.aussen_c)
+        assert heizen[b.raum_c[:-1] > soll + 0.5].max() < 1e-6
+        assert _laufzeiten(b.an).min() >= 2 and b.wasser_kwh.min() > 0
+        wasser = np.diff(b.wasser_kwh) * 4 + u.zapfung_kw
+        assert b.ww_kw == pytest.approx(wasser / u.cop_ww, abs=1e-6)
+
+
 def _laufzeiten(an):
     wechsel = np.flatnonzero(np.diff(an))
     return np.diff(wechsel)
