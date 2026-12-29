@@ -16,6 +16,9 @@ laufen, zahlen dort ebenfalls den Schattenpreis: Kommt der Strom aus dem Speiche
 Geräte vom Vortag, die nach Mitternacht noch laufen, sind schon dem Vortag berechnet. Ihr Strom wird zum selben
 Preis wieder abgezogen (Posten Speicher).
 
+Die Wärmepumpe zahlt ihren Strom von 0 bis 24 Uhr. Ist das Haus oder der Warmwasserspeicher um 24 Uhr wärmer als um 0 Uhr,
+wird das gutgeschrieben, sonst belastet: mit dem Strom, den die gleiche Wärme am Folgetag zum mittleren Preis kostet.
+
 Für das ganze Jahr zählt dagegen nur, was am Zähler ankommt (``netzkosten_ct``), ohne Bewertung des Ladestands.
 
 Konvention: Kosten in ct brutto.
@@ -27,6 +30,8 @@ import pandas as pd
 
 from .auswertung import TagesErgebnis
 from .geraete import DT_H
+from .waermepumpe import NAME as WAERMEPUMPE
+from .waermepumpe import P as WP_PARAMETER
 
 # RheinNetz 2026, Daten-Logbuch Blatt "Dyn.Netzentgelte (RheinNETZ)", netto
 NETZ_GRUNDPREIS_EUR_A = 150.0
@@ -45,9 +50,27 @@ def _ist_tag(erg: TagesErgebnis, tag: pd.Timestamp) -> np.ndarray:
     return np.asarray(erg.index.date == pd.Timestamp(tag).date())
 
 
-def tagesenergie_kwh(erg: TagesErgebnis, tag: pd.Timestamp) -> dict[str, float]:
+def tagesenergie_kwh(erg: TagesErgebnis, tag: pd.Timestamp, optimiert: bool = False) -> dict[str, float]:
+    """Nur die Wärmepumpe braucht optimiert eine andere Energiemenge als geplant."""
     energie = {HAUSHALT: float(erg.grundlast_kw[_ist_tag(erg, tag)].sum() * DT_H)}
-    return energie | {g.name: g.energie_kwh for g in erg.geraete}
+    energie |= {g.name: g.energie_kwh for g in erg.geraete}
+    if (wp := erg.wp(optimiert)) is not None:
+        energie[WAERMEPUMPE] = float(wp.strom_kw[_ist_tag(erg, tag)].sum() * DT_H)
+    return energie
+
+
+def waermeaenderung_ct(erg: TagesErgebnis, tag: pd.Timestamp, optimiert: bool) -> float:
+    """Wert der Wärme, die um 24 Uhr mehr im Haus und im Warmwasserspeicher ist als um 0 Uhr."""
+    wp, n = erg.wp(optimiert), int(_ist_tag(erg, tag).sum())
+    raum = np.minimum(wp.raum_c[[0, n]], WP_PARAMETER["raum_max_c"])        # Überwärmung im Sommer ist nichts wert
+    return float(erg.waermewert_ct[0] * (raum[1] - raum[0]) + erg.waermewert_ct[1] * (wp.wasser_kwh[n] - wp.wasser_kwh[0]))
+
+
+def _wp_posten(erg: TagesErgebnis, tag: pd.Timestamp, optimiert: bool, preis_ct: np.ndarray | float) -> dict[str, float]:
+    if erg.wp(optimiert) is None:
+        return {}
+    kosten = np.nansum((preis_ct * erg.wp(optimiert).strom_kw)[_ist_tag(erg, tag)]) * DT_H
+    return {WAERMEPUMPE: float(kosten) - waermeaenderung_ct(erg, tag, optimiert)}
 
 
 def speicher_aus_pv_kw(erg: TagesErgebnis, optimiert: bool) -> np.ndarray:
@@ -126,14 +149,15 @@ def _pv_posten(erg: TagesErgebnis, tag: pd.Timestamp, optimiert: bool, preis_ct:
 
 def kosten_festpreis(erg: TagesErgebnis, tag: pd.Timestamp, festpreis_ct: float, optimiert: bool = False) -> dict[str, float]:
     """Im Festpreis ist der Grundpreis anteilig enthalten, deshalb keine eigenen Fixkosten."""
-    return ({name: kwh * festpreis_ct for name, kwh in tagesenergie_kwh(erg, tag).items()}
+    return ({name: kwh * festpreis_ct for name, kwh in tagesenergie_kwh(erg, tag, optimiert).items()}
+            | _wp_posten(erg, tag, optimiert, festpreis_ct)
             | _pv_posten(erg, tag, optimiert, festpreis_ct) | _speicher_posten(erg, tag, optimiert, festpreis_ct))
 
 
 def kosten_dynamisch(erg: TagesErgebnis, tag: pd.Timestamp, optimiert: bool, fix_ct: float) -> dict[str, float]:
     heute = _ist_tag(erg, tag)
     haushalt = float((erg.grundlast_kw * erg.preis_ct)[heute].sum() * DT_H)
-    return ({HAUSHALT: haushalt} | erg.kosten_ct(optimiert) | _pv_posten(erg, tag, optimiert, erg.preis_ct)
+    return ({HAUSHALT: haushalt} | erg.kosten_ct(optimiert) | _wp_posten(erg, tag, optimiert, erg.preis_ct) | _pv_posten(erg, tag, optimiert, erg.preis_ct)
             | _speicher_posten(erg, tag, optimiert, erg.preis_ct)
             | {FIXKOSTEN: fix_ct})
 

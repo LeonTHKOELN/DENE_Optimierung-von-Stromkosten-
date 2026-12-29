@@ -840,3 +840,172 @@ def test_app_ladegrenzen():
     assert 1 <= float(kacheln["Ladestand um 24 Uhr"].value.split()[0].replace(",", ".")) <= 9
     app.number_input(key="speicher_kwh").set_value(5.0).run()              # kleinere Kapazität: Grenzen wieder voll
     assert not app.exception and app.slider(key="ladegrenzen_5").value == (0.0, 5.0)
+
+
+# ------------------------------------------------------------------ Wärmepumpe
+def _wp_kette(namen=(), beginn=None, **mehr):
+    from dene_shift.waermepumpe import Waermepumpe
+    k = _kette(list(namen), **({"waermepumpe": Waermepumpe()} | mehr))
+    k.beginn = beginn
+    return k
+
+
+def test_wp_pruefwert_aus_dem_logbuch():
+    """Logbuch, Abschnitt 7: 0 °C außen, 20,5 °C innen ohne Sonne: COP 3,84, 5,10 kW Wärme, 1,33 kW Strom."""
+    from dene_shift.waermepumpe import P, raum_danach, umgebung
+    u = umgebung(pd.date_range("2026-01-15", periods=2, freq="15min", tz="Europe/Berlin"), np.array([0.0, -11.0]), np.zeros(2))
+    assert u.cop[0] == pytest.approx(3.84, abs=0.01) and u.cop[1] == pytest.approx(2.42, abs=0.01)
+    waerme = P["ua_kw_k"] * 20.5 - P["innere_gewinne_kw"]
+    assert waerme == pytest.approx(5.10, abs=0.01) and waerme / u.cop[0] == pytest.approx(1.33, abs=0.01)
+    assert raum_danach(20.5, waerme, u, 0) == pytest.approx(20.5)
+
+
+def test_wp_jahresverbrauch_wie_im_logbuch():
+    """Thermostat 20,5 °C mit Wetter 2026: Logbuch nennt rund 16.700 kWh Wärme und 4.800 kWh Strom. Warmwasser 6,04 kWh je Tag."""
+    from dene_shift.waermepumpe import WETTER, thermostat, umgebung
+    w = WETTER.dropna()
+    u = umgebung(w.index, w["aussen_c"].to_numpy(), w["strahlung"].to_numpy())
+    b = thermostat(u, 20.5)
+    assert b.strom_kw.sum() / 4 == pytest.approx(4800, rel=0.05)
+    assert u.zapfung_kw[:96].sum() / 4 == pytest.approx(6.04, abs=0.01)
+    assert b.raum_c.min() > 20 and b.wasser_kwh.min() >= 0
+
+
+def _laufzeiten(an):
+    wechsel = np.flatnonzero(np.diff(an))
+    return np.diff(wechsel)
+
+
+@pytest.mark.parametrize("beginn, namen, speicher", [("2026-01-10", (), None), ("2026-03-27", ("Spülmaschine", "E-Auto"), "ja"),
+                                                      ("2026-06-20", ("E-Auto",), "ja")])
+def test_wp_bilanz_grenzen_und_uebergang(beginn, namen, speicher):
+    from dene_shift.speicher import Speicher
+    from dene_shift.waermepumpe import P, vorhersage
+    k = _wp_kette(namen, pd.Timestamp(beginn), speicher=Speicher() if speicher else None)
+    an, vortag = {False: [], True: []}, {}
+    for tag in pd.date_range(beginn, periods=4):
+        e = k.rechne_tag(tag)
+        n = int((e.index.date == tag.date()).sum())
+        u = vorhersage(tag, e.index)
+        assert e.status == "Optimal"
+        for o in (False, True):
+            b = e.wp(o)
+            waerme = np.diff(b.raum_c) * P["speicherfaehigkeit_kwh_k"] * 4 - u.gewinne_kw + P["ua_kw_k"] * (b.raum_c[:-1] - u.aussen_c)
+            wasser = np.diff(b.wasser_kwh) * 4 + u.zapfung_kw
+            # Strom unabhängig aus der Wärme zurückgerechnet
+            assert (waerme - b.stab_kw)[:n].min() > -1e-3 and wasser[:n].min() > -1e-3
+            strom = (waerme - b.stab_kw) / u.cop + wasser / u.cop_ww + b.stab_kw
+            # (0,04 kW Spielraum: Ist der Warmwasserspeicher leer, darf der kleine Bereitschaftsverlust kurz ungedeckt bleiben)
+            assert b.strom_kw[:n] == pytest.approx(strom[:n], abs=0.04) and np.abs(b.strom_kw - strom)[:n].sum() / 4 < 0.05
+            assert np.minimum(waerme, wasser)[:n].max() < 0.1                                      # nie beides zugleich
+            assert (b.strom_kw - b.stab_kw).max() <= P["leistung_max_kw"] + 1e-6 and b.stab_kw.max() <= P["heizstab_kw"] + 1e-6
+            lauf = b.an[:n] > 0.5
+            assert ((waerme - b.stab_kw + wasser)[:n][lauf] >= u.q_min[:n][lauf] - 1e-3).all()
+            if vortag:
+                assert (b.raum_c[0], b.wasser_kwh[0]) == pytest.approx(vortag[o], abs=1e-6)
+            an[o].append(np.round(b.an[:n]))
+            # Bilanz am Hausanschluss
+            bezug, einspeisung = e.netz_kw(o)
+            last = e.grundlast_kw + b.strom_kw + sum(e.lastgang_kw(o).values(), np.zeros(len(e.index))) + (0 if e.vortag_kw is None else e.vortag_kw[o])
+            sp = e.speicher(o)
+            netto = 0 if sp is None else sp.laden_kw - sp.entladen_kw
+            assert (bezug - einspeisung)[:n] == pytest.approx((last + netto - e.pv(o))[:n], abs=1e-6)
+        vortag = {o: (e.wp(o).raum_c[n], e.wp(o).wasser_kwh[n]) for o in (False, True)}
+        b = e.wp_opt
+        assert b.raum_c[:n + 1].min() >= 19 - 0.05
+        heizt = np.diff(b.raum_c)[:n] * P["speicherfaehigkeit_kwh_k"] * 4 - u.gewinne_kw[:n] + P["ua_kw_k"] * (b.raum_c[:n] - u.aussen_c[:n]) > 0.01
+        assert b.raum_c[1:n + 1][heizt].max(initial=0) <= 22 + 1e-3                                # über 22 °C wird nicht geheizt
+    for o in (False, True):
+        assert _laufzeiten(np.concatenate(an[o])).min(initial=99) >= 2                                       # 30 min, auch über Mitternacht
+
+
+def test_wp_heizt_im_billigen_fenster_vor():
+    from dene_shift.auswertung import Uebertrag, tag_konkret
+    k = _wp_kette(speicher=None, pv_kw=None, verguetung_ct=None)
+    tag = pd.Timestamp("2026-01-12")
+    preis = pd.Series(40.0, index=k.preis.index)
+    preis[(preis.index.hour >= 2) & (preis.index.hour < 5)] = 10.0
+    e = tag_konkret(preis, k.last_kw, [], tag, vortag=Uebertrag(), **k.optionen)
+    billig = (preis[e.index] < 20).to_numpy()[:96]
+    assert e.wp_opt.strom_kw[:96][billig].sum() > 2 * e.wp_ref.strom_kw[:96][billig].sum()
+    assert e.wp_opt.raum_c[20] > e.wp_opt.raum_c[8] + 0.5                                          # 05:00 wärmer als 02:00 Uhr
+
+
+def test_wp_kennt_das_wetter_von_morgen_nicht(monkeypatch):
+    from dene_shift import waermepumpe as wp
+    tag = pd.Timestamp("2026-03-10")
+    index = wp.WETTER.index[(wp.WETTER.index.date >= tag.date()) & (wp.WETTER.index.date <= (tag + pd.Timedelta(days=1)).date())]
+    vorher = wp.vorhersage(tag, index)
+    anders = wp.WETTER.copy()
+    anders.loc[anders.index.date > tag.date()] += 15
+    monkeypatch.setattr(wp, "WETTER", anders)
+    nachher = wp.vorhersage(tag, index)
+    assert vorher.cop == pytest.approx(nachher.cop) and vorher.gewinne_kw == pytest.approx(nachher.gewinne_kw)
+    assert vorher.aussen_c[96:] == pytest.approx(vorher.aussen_c[:96])
+    for t, n in (("2026-03-28", 92), ("2026-03-29", 96), ("2026-10-24", 100), ("2026-12-23", 96)):      # Zeitumstellung
+        t = pd.Timestamp(t)
+        i = anders.index[(anders.index.date >= t.date()) & (anders.index.date <= (t + pd.Timedelta(days=1)).date())]
+        u = wp.vorhersage(t, i)
+        assert len(u.cop) == len(i) and np.isfinite(u.aussen_c).all() and np.isfinite(u.gewinne_kw).all()
+
+
+def test_wp_dimmung_mit_wallbox():
+    """§ 14a: Wallbox und Wärmepumpe (12 kW mit Heizstab) dürfen zusammen 0,4 x 12 + 0,8 x 4,2 = 8,16 kW aus dem Netz ziehen."""
+    from dene_shift.auswertung import Uebertrag, tag_konkret
+    from dene_shift.netz import dimm_profil, mindestleistung_ems
+    from dene_shift.waermepumpe import ANSCHLUSS_KW
+    grenze = mindestleistung_ems(2, p_wp_kw=ANSCHLUSS_KW)
+    assert grenze == pytest.approx(8.16) and mindestleistung_ems(1, p_wp_kw=ANSCHLUSS_KW) == pytest.approx(4.8)
+    k, t = _wp_kette(), pd.Timestamp("2026-01-06")
+    idx = k.preis.index[(k.preis.index.date >= t.date()) & (k.preis.index.date <= (t + pd.Timedelta(days=1)).date())]
+    deckel = dimm_profil(idx, pd.Timestamp("2026-01-06 18:00", tz=idx.tz), 2, grenze)
+    e = tag_konkret(k.preis, k.last_kw, [STANDARD_GERAETE["E-Auto"]], t, vortag=Uebertrag(), steuve_grenze_kw=deckel, **k.optionen)
+    for o in (False, True):
+        steuve = e.lastgang_kw(o)["E-Auto"] + e.wp(o).strom_kw
+        assert steuve[np.isfinite(deckel)].max() <= grenze + 1e-4
+
+
+def test_wp_ohne_preise_fuer_den_folgetag():
+    """22.12.: Geplant wird nur bis 24 Uhr. Früher heizte der Heizstab an diesem Tag unnötig vor."""
+    from dene_shift.auswertung import Uebertrag, tag_konkret
+    k, t = _wp_kette(), pd.Timestamp("2026-12-22")
+    e = tag_konkret(k.preis, k.last_kw, [], t, vortag=Uebertrag(), **k.optionen)
+    assert e.wp_opt.strom_kw[:96].sum() < 1.1 * e.wp_ref.strom_kw[:96].sum() and e.wp_opt.strom_kw[96:].max() == 0
+    assert e.wp_opt.raum_c[96] >= 20.5 - 1e-3
+
+
+def test_wp_vorlauf():
+    from dene_shift.kette import vorlauf_beginn
+    for tag in pd.date_range("2026-01-01", "2026-12-22"):
+        abstand = (tag - vorlauf_beginn(tag)).days
+        assert 7 <= abstand <= 13 or vorlauf_beginn(tag) == pd.Timestamp("2026-01-01")
+
+
+def test_wp_jahr_trennt_kuehlere_raeume():
+    from dene_shift.haushalt import lade_sfh28
+    from dene_shift.jahr import jahreskosten
+    from dene_shift.preise import lade_mitgeliefert
+    from dene_shift.waermepumpe import Waermepumpe
+    boerse, tage = lade_mitgeliefert(2026)[0], list(pd.date_range("2026-01-28", "2026-02-03"))
+    preise = {m: endkundenpreis(boerse, Tarif(), m)["brutto"] for m in (False, True)}
+    k = jahreskosten(preise, lade_sfh28()["kw"], [], 37.3, dict(grenze_kw=30, waermepumpe=Waermepumpe()), tage).kosten.sum()
+    for art in ("fest", "netz_fest", "modul3"):
+        assert k[f"{art}_optimiert"] < k[f"{art}_kalt"] * 1.03 and k[f"{art}_kalt"] < k[f"{art}_geplant"]
+    assert k["fest_ohne_anlage"] == pytest.approx(k["fest_geplant"], rel=1e-6)                     # ohne PV dasselbe
+
+
+def test_app_mit_waermepumpe():
+    from datetime import date
+    app = _app()
+    app.date_input(key="tag").set_value(date(2026, 1, 5))
+    app.toggle(key="wp_an").set_value(True).run(timeout=200)
+    assert not app.exception and not app.error
+    assert [m.label for m in app.metric[:4]] == ["Festpreis, wie geplant", "Festpreis, optimiert", "Dynamisch, wie geplant", "Dynamisch, optimiert"]
+    kacheln = {m.label: float(m.value.split()[0].replace(",", ".")) for m in app.metric}
+    assert kacheln["Dynamisch, optimiert"] < kacheln["Dynamisch, wie geplant"] and 19 <= kacheln["Ø Raumtemperatur"] <= 22
+    app.slider(key="wp_band").set_value((20.0, 20.0)).run(timeout=200)                             # Band der Breite 0
+    assert not app.exception
+    app.toggle(key="pv_an").set_value(True)
+    app.toggle(key="speicher_an").set_value(True)
+    app.checkbox(key="dimm_an").set_value(True).run(timeout=200)
+    assert not app.exception and any("Wärmepumpe ab 18:00 Uhr für 2 h auf 4,8 kW" in i.value for i in app.info)

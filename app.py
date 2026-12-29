@@ -23,18 +23,21 @@ from dene_shift.haushalt import JAHR, VERBRAUCH_KWH, geraete_kwh, lade_sfh28, re
 from dene_shift.netz import HAUSANSCHLUSS_KW, dimm_profil, mindestleistung_ems
 from dene_shift.preise import lade_mitgeliefert
 from dene_shift.pv import ANLAGE_KWP, VERGUETUNG_CT, WECHSELRICHTER_KW, WIRKUNGSGRAD, einspeiseverguetung, pv_leistung
-from dene_shift.kette import Kette, parallel
+from dene_shift.kette import Kette, parallel, vorlauf_beginn
 from dene_shift.slp import jahresprofil
 from dene_shift.speicher import C_RATE, KAPAZITAET_KWH, WIRKUNGSGRAD_GESAMT, Speicher
 from dene_shift.tageskosten import (FIXKOSTEN, HAUSHALT, PV_EIGEN, PV_ERLOES, SPEICHER, fixkosten_ct, geraete_mit_pv,
                                     kosten_dynamisch, kosten_festpreis, restwert_ct,
-                                    speicher_aus_pv_kw, tagesenergie_kwh)
+                                    speicher_aus_pv_kw, tagesenergie_kwh, waermeaenderung_ct)
 from dene_shift.tarif import STROMSTEUER_2027, Tarif, endkundenpreis
+from dene_shift.waermepumpe import ANSCHLUSS_KW, WETTER, Waermepumpe
+from dene_shift.waermepumpe import NAME as WAERMEPUMPE
+from dene_shift.waermepumpe import P as WP_PARAMETER
 
 st.set_page_config(page_title="DENE – Stromkostenoptimierung", layout="wide")
 
 FARBEN = {"Waschmaschine": "#2a78d6", "Trockner": "#e07b39", "Waschtrockner": "#7b52ab",
-          "Spülmaschine": "#1e9e6a", "E-Auto": "#d4a017"}
+          "Spülmaschine": "#1e9e6a", "E-Auto": "#d4a017", WAERMEPUMPE: "#b83280"}
 TAGTYPEN = {"WT": "Werktag", "SA": "Samstag", "FT": "Sonn-/Feiertag"}
 WOCHENTAGE = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 PV_FARBE = "#c2410c"
@@ -65,7 +68,7 @@ def pv_profil() -> pd.Series:
 # ---------------------------------------------------------------- Einstellungen
 st.title("Stromkostenoptimierung im Privathaushalt")
 st.caption("Stromkosten mit Festpreis und dynamischem Tarif, "
-           "auf Wunsch mit steuerbaren Geräten, PV-Anlage und Batteriespeicher.")
+           "auf Wunsch mit steuerbaren Geräten, PV-Anlage, Batteriespeicher und Wärmepumpe.")
 ansicht = st.radio("Ansicht", ["Einzelner Tag", "Ganzes Jahr"], horizontal=True, key="ansicht")
 
 
@@ -131,7 +134,7 @@ with st.sidebar:
         grenze_kw = st.number_input("Grenze (kW)", 2.0, 50.0, HAUSANSCHLUSS_KW, 0.5, key="grenze") if grenze_an else None
         dimm_an = st.checkbox("§ 14a-Dimmung simulieren", value=False, key="dimm_an",
                               help="Der Netzbetreiber begrenzt vorübergehend nur die steuerbaren Verbrauchseinrichtungen "
-                                   "(hier: Wallbox) auf 4,2 kW. Waschen und Spülen laufen normal weiter (BNetzA BK6-22-300).")
+                                   "(hier: Wallbox auf 4,2 kW, Wärmepumpe auf 4,8 kW, beide zusammen auf 8,2 kW). Waschen und Spülen laufen normal weiter (BNetzA BK6-22-300).")
         if dimm_an:
             d1, d2 = st.columns(2)
             dimm_start = d1.time_input("Dimmung ab", time(18, 0), step=900, key="dimm_start")
@@ -164,6 +167,18 @@ with st.sidebar:
         if not pv_an and not netzladen:
             st.info("Ohne PV-Anlage hat der Speicher nichts zu laden und bleibt aus.")
             speicher = None
+    wp = None
+    if st.toggle("Wärmepumpe (Luft-Wasser)", value=False, key="wp_an",
+                 help=f"Heizung und Warmwasser für SFH28, höchstens {WP_PARAMETER['leistung_max_kw']:.1f} kW Strom, dazu ".replace(".", ",")
+                      + f"{WP_PARAMETER['heizstab_kw']:.1f} kW Heizstab".replace(".", ",") + " (Daten-Logbuch). Ihr Strom kommt zum Haushalt dazu."):
+        t_min, t_max = st.slider("Raumtemperatur (°C)", 17.0, 25.0, (float(WP_PARAMETER["raum_min_c"]), float(WP_PARAMETER["raum_max_c"])),
+                                 0.5, format="%.1f", key="wp_band",
+                                 help="Komfortband: Die Optimierung darf die Raumtemperatur in diesem Bereich frei wählen und das "
+                                      "Haus so als Wärmespeicher nutzen. „Wie geplant“ hält ein Thermostat 20,5 °C.")
+        if t_min == t_max:
+            t_max += 0.5
+            st.caption(f"Das Band ist mindestens 0,5 °C breit: {t_min:.1f} bis {t_max:.1f} °C.".replace(".", ",", 2))
+        wp = Waermepumpe(t_min, t_max)
     st.subheader("Steuerbare Geräte")
     eauto_flex, pmin_ev = False, 0.0
     geraete = []
@@ -215,10 +230,10 @@ kurzname = "SFH28" if basis == SFH28 else "H25"
 if ansicht == "Ganzes Jahr":
     if "tag" in st.session_state:                      # gewählten Tag für die Tagesansicht merken
         st.session_state["tag"] = st.session_state["tag"]
-    optionen = dict(grenze_kw=grenze_kw, eauto_flexibel=eauto_flex, eauto_pmin_kw=pmin_ev, speicher=speicher)
+    optionen = dict(grenze_kw=grenze_kw, eauto_flexibel=eauto_flex, eauto_pmin_kw=pmin_ev, speicher=speicher, waermepumpe=wp)
     if pv_an:
         optionen |= dict(pv_kw=pv_profil(), verguetung_ct=einspeiseverguetung(boerse))
-    ansicht_jahr.zeige((TARIF, festpreis, basis, grenze_kw, eauto_flex, pv_an, speicher, tuple(geraete)),
+    ansicht_jahr.zeige((TARIF, festpreis, basis, grenze_kw, eauto_flex, pv_an, speicher, wp, tuple(geraete)),
                        {m3: endkundenpreis(boerse, TARIF, m3)["brutto"] for m3 in (False, True)}, haushalt_kw * faktor,
                        geraete, festpreis, optionen, modul3, FARBEN, dimm_an)
     st.stop()
@@ -241,45 +256,52 @@ if not mit_preis[tag]:
 
 deckel = None
 if dimm_an:
-    st.info(f"§ 14a-Dimmung ist an: Wallbox ab {dimm_start:%H:%M} Uhr für {dimm_h:g} h auf 4,2 kW begrenzt."
-            .replace(f"{dimm_h:g} h", f"{dimm_h:g} h".replace(".", ",")))
+    # Mit Heizstab hat die Wärmepumpe über 11 kW Anschlussleistung, dafür gilt der Skalierungsfaktor 0,4 (``netz.py``)
+    mit_auto = any(g.name == "E-Auto" for g in geraete)
+    dimm_kw = mindestleistung_ems(max(mit_auto + (wp is not None), 1), p_wp_kw=ANSCHLUSS_KW if wp else 0.0)
+    dimm_was = WAERMEPUMPE if wp and not mit_auto else f"Wallbox und {WAERMEPUMPE} zusammen" if wp else "Wallbox"
+    st.info(f"§ 14a-Dimmung ist an: {dimm_was} ab {dimm_start:%H:%M} Uhr für " + f"{dimm_h:g} h auf {dimm_kw:.1f} kW begrenzt.".replace(".", ",", 2 if dimm_h % 1 else 1))
     beginn = pd.Timestamp.combine(tag, dimm_start).tz_localize(preis.index.tz, nonexistent="shift_forward", ambiguous=True)
     i0 = preis.index.searchsorted(pd.Timestamp(tag, tz=preis.index.tz))
     i2 = preis.index.searchsorted(pd.Timestamp(tag, tz=preis.index.tz) + pd.DateOffset(days=2))
-    deckel = dimm_profil(preis.index[i0:i2], beginn, dimm_h, mindestleistung_ems(1))
+    deckel = dimm_profil(preis.index[i0:i2], beginn, dimm_h, dimm_kw)
 optionen = dict(grenze_kw=grenze_kw, eauto_flexibel=eauto_flex, eauto_pmin_kw=pmin_ev, steuve_grenze_kw=deckel)
 if pv_an:
     optionen |= dict(pv_kw=pv_profil(), verguetung_ct=einspeiseverguetung(boerse))
-optionen |= dict(speicher=speicher)
-aktiv = bool(geraete) or speicher is not None          # es gibt etwas zu planen
+optionen |= dict(speicher=speicher, waermepumpe=wp)
+aktiv = bool(geraete) or speicher is not None or wp is not None          # es gibt etwas zu planen
+fest_planen = pv_an or wp is not None                  # auch beim Festpreis zählt, wann oder wie viel Strom fließt
 festpreis_reihe = pd.Series(festpreis, index=preis.index)
 vortag = vortag_fest = None
-if speicher:                                           # Ladestand um 0 Uhr = Ladestand um 24 Uhr am Vortag
+if speicher or wp:                                     # Ladestand und Raumtemperatur um 0 Uhr = Werte um 24 Uhr am Vortag
     ohne_dimmung = optionen | dict(steuve_grenze_kw=None)
-    reihen = {("dynamisch", TARIF, modul3): preis} | ({("fest", festpreis): festpreis_reihe} if pv_an else {})
+    reihen = {("dynamisch", TARIF, modul3): preis} | ({("fest", festpreis): festpreis_reihe} if fest_planen else {})
+    kette_ab = vorlauf_beginn(pd.Timestamp(tag)) if wp else None
     ablage = st.session_state.setdefault("ketten", {})
-    einstellung = (basis, grenze_kw, eauto_flex, pv_an, speicher, tuple(geraete))
+    einstellung = (basis, grenze_kw, eauto_flex, pv_an, speicher, wp, kette_ab, tuple(geraete))
     ketten = []
     for tarif_schluessel, reihe in reihen.items():
         schluessel = (*tarif_schluessel, *einstellung)
-        ablage[schluessel] = ablage.pop(schluessel, None) or Kette(reihe, haushalt_kw * faktor, lambda t, g=geraete: g, ohne_dimmung)
+        ablage[schluessel] = ablage.pop(schluessel, None) or Kette(reihe, haushalt_kw * faktor, lambda t, g=geraete: g, ohne_dimmung, beginn=kette_ab)
         ketten.append(ablage[schluessel])
     while len(ablage) > 12:                            # nur die zuletzt benutzten Einstellungen merken
         ablage.pop(next(iter(ablage)))
     offen = sum(k.fehlende_tage(pd.Timestamp(tag)) for k in ketten)
     if offen:
         platz = st.empty()
-        text = f"Speicher: Tage vom 01.01. bis zum {tag:%d.%m.} werden nacheinander gerechnet …"
+        text = f"Tage vom {kette_ab or date(JAHR, 1, 1):%d.%m.} bis zum {tag:%d.%m.} werden nacheinander gerechnet …"
         balken_kette = platz.progress(0.0, text=text)
         parallel([lambda melde, k=k: k.start(pd.Timestamp(tag), melde) for k in ketten], offen,
                  lambda a: balken_kette.progress(a, text=text))
         platz.empty()
     vortag = ketten[0].start(pd.Timestamp(tag))
     vortag_fest = ketten[-1].start(pd.Timestamp(tag))
+    if not speicher:            # ohne Speicher wird jeder Tag für sich abgerechnet, Geräte vom Vortag zählen dort
+        vortag, vortag_fest = replace(vortag, last_kw=None), replace(vortag_fest, last_kw=None)
 erg = aw.tag_konkret(preis, haushalt_kw * faktor, geraete, pd.Timestamp(tag), vortag=vortag, **optionen)
 # Mit PV lohnt sich Verschieben auch beim Festpreis (mehr Eigenverbrauch), deshalb eine eigene Optimierung
 erg_fest = (aw.tag_konkret(festpreis_reihe, haushalt_kw * faktor, geraete, pd.Timestamp(tag), vortag=vortag_fest,
-                           **optionen) if pv_an and aktiv else erg)
+                           **optionen) if fest_planen and aktiv else erg)
 if erg.status == "Grenze unerfüllbar":
     st.error(f"Mit der Leistungsgrenze von {grenze_kw:.1f} kW gibt es keine zulässige Lösung "
              f"(Solver-Status: {erg.status}). Grenze erhöhen (Seitenleiste, „Haushalt und Netzanschluss“) oder Zeitfenster verlängern. "
@@ -296,6 +318,8 @@ kosten_ref, kosten_opt = erg.kosten_ct(False), erg.kosten_ct(True)
 ref, opt = sum(kosten_ref.values()), sum(kosten_opt.values())
 energie = tagesenergie_kwh(erg, tag)
 kwh_tag = sum(energie.values())
+# Nur mit Wärmepumpe hängt die Energiemenge vom Fahrplan ab
+kwh_opt, kwh_fest = (sum(tagesenergie_kwh(e, tag, True).values()) for e in (erg, erg_fest))
 fix_ct = fixkosten_ct(modul3)
 ANLAGEN = " + ".join(["PV"] * pv_an + ["Speicher"] * (speicher is not None))
 MIT = f" mit {ANLAGEN}" if ANLAGEN else ""
@@ -303,16 +327,19 @@ OHNE_PV = "Festpreis ohne PV" + (" und Speicher" if speicher else "")
 DYNAMISCH = "Dynamisch" + MIT
 DYN_REF = f"{DYNAMISCH}, wie geplant"
 FEST_REF = f"Festpreis{MIT}, wie geplant"
-if pv_an:
+if fest_planen:
     FEST = f"Festpreis{MIT}" + (", optimiert" if aktiv else "")
     vergleich = {FEST: kosten_festpreis(erg_fest, tag, festpreis, optimiert=True)}
 else:           # ohne PV ist beim Festpreis die Uhrzeit egal und ein Speicher bringt nichts, er bleibt aus
     FEST = "Festpreis"
     vergleich = {FEST: {name: kwh * festpreis for name, kwh in energie.items()}}
-if pv_an and aktiv:
+if fest_planen and aktiv:
     vergleich = {FEST_REF: kosten_festpreis(erg_fest, tag, festpreis)} | vergleich
 if pv_an:       # derselbe Verbrauch ohne Anlage: beim Festpreis ist die Uhrzeit egal, deshalb keine Optimierung
-    vergleich = {OHNE_PV: {name: kwh * festpreis for name, kwh in energie.items()}} | vergleich
+    ohne = {name: kwh * festpreis for name, kwh in energie.items()}
+    if wp:
+        ohne[WAERMEPUMPE] -= waermeaenderung_ct(erg_fest, tag, False)
+    vergleich = {OHNE_PV: ohne} | vergleich
 if aktiv:
     vergleich[DYN_REF] = kosten_dynamisch(erg, tag, False, fix_ct)
 DYN = f"{DYNAMISCH}, optimiert" if aktiv else DYNAMISCH
@@ -322,9 +349,9 @@ k_fest, k_opt = summe[FEST], summe[DYN]
 
 st.markdown(f"**Tageskosten des ganzen Haushalts** ({kwh_tag:.1f} kWh, davon {energie[HAUSHALT]:.1f} kWh "
             .replace(".", ",") + f"{'Restlast' if geraete else 'Haushaltslast'} {kurzname})")
-mit_ref = pv_an and aktiv              # nur mit PV hängen die Kosten beim Festpreis von der Uhrzeit ab
-schnitt = f"{k_opt / kwh_tag:.1f} ct/kWh".replace(".", ",")
-schnitt_fest = f"{k_fest / kwh_tag:.1f} ct/kWh".replace(".", ",")
+mit_ref = fest_planen and aktiv        # sonst hängen die Kosten beim Festpreis nicht vom Fahrplan ab
+schnitt = f"{k_opt / kwh_opt:.1f} ct/kWh".replace(".", ",")
+schnitt_fest = f"{k_fest / kwh_fest:.1f} ct/kWh".replace(".", ",")
 hilfe_fest = (f"{kwh_tag:.1f} kWh × {festpreis:.1f} ct/kWh".replace(".", ","))
 hilfe_pv = (", abzüglich PV-Eigenverbrauch" + (", Speicherstrom" if speicher else "") + " und Einspeiseerlös") if pv_an else ""
 
@@ -338,15 +365,16 @@ kacheln = []
 if pv_an:
     kacheln.append((OHNE_PV, "Vergleich ohne Anlage", hilfe_fest))
 if mit_ref:
-    kacheln.append((FEST_REF, ggue(FEST_REF, OHNE_PV, f"ohne {ANLAGEN}"), hilfe_fest + hilfe_pv))
-kacheln.append((FEST, ggue(FEST, OHNE_PV, f"ohne {ANLAGEN}") if pv_an else None, hilfe_fest + hilfe_pv))
+    kacheln.append((FEST_REF, ggue(FEST_REF, OHNE_PV, f"ohne {ANLAGEN}") if pv_an else None, hilfe_fest + hilfe_pv))
+kacheln.append((FEST, ggue(FEST, OHNE_PV, f"ohne {ANLAGEN}") if pv_an else ggue(FEST, FEST_REF, "wie geplant") if mit_ref else None,
+                f"{kwh_fest:.1f} kWh × {festpreis:.1f} ct/kWh".replace(".", ",") + hilfe_pv))
 if aktiv:
     kacheln.append((DYN_REF, ggue(DYN_REF, FEST_REF if mit_ref else FEST, "Festpreis" + (" geplant" if mit_ref else "")), None))
 kacheln.append((DYN, ggue(DYN, FEST, "Festpreis" + (" optimiert" if mit_ref else MIT if pv_an else "")), None))
 hilfe_schnitt = ("Tageskosten geteilt durch Tagesverbrauch, inklusive Fixkosten"
                  + (", PV-Eigenverbrauch und Einspeiseerlös" if pv_an else "") + (", Speicher" if speicher else ""))
-# Mit PV und etwas zu planen: Festpreis in der ersten, dynamischer Tarif in der zweiten Zeile
-spalten = [*st.columns(3), *st.columns(3)] if mit_ref else st.columns(len(kacheln) + 1)
+# Festpreis ebenfalls geplant: Festpreis in der ersten, dynamischer Tarif in der zweiten Zeile
+spalten = [*st.columns(3)[:3 if pv_an else 2], *st.columns(3)] if mit_ref else st.columns(len(kacheln) + 1)
 for spalte, (name, delta, hilfe) in zip(spalten, kacheln):
     spalte.metric(name, euro(summe[name]), delta, help=hilfe, delta_arrow="off",
                   delta_color="off" if name == OHNE_PV else "inverse")
@@ -355,7 +383,7 @@ spalten[-1].metric(f"Ø Preis dynamisch{MIT}" + (", optimiert" if aktiv else "")
 
 # Ein Balken je Tarif, zusammengesetzt aus Haushaltslast, Geräten und Fixkosten
 balken = go.Figure()
-for teil in [HAUSHALT, *(g.name for g in geraete), FIXKOSTEN, *((PV_EIGEN, PV_ERLOES) if pv_an else ()),
+for teil in [HAUSHALT, *((WAERMEPUMPE,) if wp else ()), *(g.name for g in geraete), FIXKOSTEN, *((PV_EIGEN, PV_ERLOES) if pv_an else ()),
              *((SPEICHER,) if speicher else ())]:
     werte = [v.get(teil, 0) for v in vergleich.values()]
     balken.add_bar(y=list(vergleich), x=[w / 100 for w in werte], name=teil, orientation="h",
@@ -418,7 +446,7 @@ last_ref, last_opt = erg.lastgang_kw(False), erg.lastgang_kw(True)
 fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.09, row_heights=[0.5, 0.5],
                     subplot_titles=("Strompreis je Viertelstunde: Bestandteile (Flächen) und Endpreis brutto (Linie)",
                                     f"Last: Restlast {kurzname} + Geräte optimiert (Flächen), wie geplant (gestrichelt)"
-                                    if geraete else f"Haushaltslast {kurzname}"))
+                                    if geraete or wp else f"Haushaltslast {kurzname}"))
 tag_df = preis_df.loc[erg.index[0]:erg.index[-1]]
 BESTANDTEILE = [("boerse", "Börsenpreis", "#4c78a8"), ("lieferant", "Lieferantenaufschlag", "#e45756"),
                 ("netz", "Netzentgelt", "#f58518"),
@@ -435,6 +463,9 @@ fig.add_scatter(x=x, y=erg.grundlast_kw, name=f"Restlast {kurzname}" if geraete 
                 line=dict(width=0, shape="hv"), row=2, col=1)
 if erg.vortag_kw is not None and erg.vortag_kw[True].max() > 1e-6:
     fig.add_scatter(x=x, y=erg.vortag_kw[True], name="Geräte vom Vortag", stackgroup="l", fillcolor="#8d97a5",
+                    line=dict(width=0, shape="hv"), row=2, col=1)
+if wp:
+    fig.add_scatter(x=x, y=erg.wp_opt.strom_kw, name=WAERMEPUMPE, stackgroup="l", fillcolor=FARBEN[WAERMEPUMPE],
                     line=dict(width=0, shape="hv"), row=2, col=1)
 for name, p in last_opt.items():
     fig.add_scatter(x=x, y=p, name=name, stackgroup="l", fillcolor=FARBEN[name],
@@ -458,7 +489,7 @@ if grenze_kw is not None and bezug_max > grenze_kw + 1e-3:
 if dimm_an:
     dimm_x = beginn.tz_localize(None)
     fig.add_vrect(x0=dimm_x, x1=dimm_x + pd.Timedelta(hours=dimm_h), fillcolor="#d1495b", opacity=0.12, line_width=0,
-                  row=2, col=1, annotation_text="§ 14a: Wallbox max. 4,2 kW", annotation_position="top left")
+                  row=2, col=1, annotation_text=f"§ 14a: {dimm_was} max. {dimm_kw:.1f} kW".replace(".", ",").replace("max,", "max."), annotation_position="top left")
 # Day-Ahead-Auktion (EPEX, Gebotsschluss 12:00): Preise für den Folgetag stehen gegen 13:00 Uhr fest.
 bekannt = pd.Timestamp(tag) + pd.Timedelta(hours=13)
 fig.add_vrect(x0=x[0], x1=bekannt, fillcolor="#2a78d6", opacity=0.06, line_width=0)
@@ -507,7 +538,7 @@ if pv_an:
     quote = eigen_kw[heute].sum() / 4 / ertrag if ertrag else 0
     if geraete:
         eigen_ref = np.minimum(erg.basis_kw(False) + sum(last_ref.values()), erg.pv_kw)[heute].sum() / 4
-        zusatz = f"{eigen_kw[heute].sum() / 4 - eigen_ref:+.1f} kWh ggü. wie geplant".replace(".", ",")
+        zusatz = f"{eigen_kw[heute].sum() / 4 - eigen_ref:+.1f} kWh ggü. wie geplant".replace(".", ",", 1)
     p[1].metric("Eigenverbrauch direkt" if speicher else "Eigenverbrauch", f"{eigen_kw[heute].sum() / 4:.1f} kWh".replace(".", ","), zusatz if geraete else None,
                 delta_arrow="off", delta_color="off", help=f"{quote:.0%} des PV-Ertrags")
     p[2].metric("Einspeisung vergütet", f"{ueberschuss[heute & verguetet].sum() / 4:.1f} kWh".replace(".", ","),
@@ -532,10 +563,59 @@ if pv_an:
     f.update_yaxes(title_text="Leistung in kW", rangemode="tozero")
     st.plotly_chart(f, width="stretch", key="fig_pv")
 
+if wp:
+    st.subheader("Wärmepumpe")
+    st.caption("Dargestellt für den dynamischen Tarif. Die Optimierung heizt vor, wenn Strom billig ist oder die Sonne scheint, und lässt das "
+               "Haus in teuren Stunden abkühlen. „Wie geplant“ hält ein Thermostat "
+               + f"{wp.soll:.1f} °C. Am Folgetag gilt die Außentemperatur des gewählten Tages als Erwartung.".replace(".", ",", 1))
+    heute = np.asarray(erg.index.date == tag)
+    n_heute = int(heute.sum())
+    b_ref, b_opt = erg.wp_ref, erg.wp_opt
+
+    def zahl(wert: float, einheit: str) -> str:
+        return f"{wert:.1f} {einheit}".replace(".", ",")
+
+    q = st.columns(4)
+    for spalte, titel, werte, einheit, hilfe in (
+            (q[0], "Strom", [b.strom_kw[heute].sum() / 4 for b in (b_ref, b_opt)], "kWh", "Heizen, Warmwasser und Heizstab"),
+            (q[1], "davon Heizstab", [b.stab_kw[heute].sum() / 4 for b in (b_ref, b_opt)], "kWh", "Macht aus 1 kWh Strom nur 1 kWh Wärme"),
+            (q[2], "Ø Raumtemperatur", [b.raum_c[:n_heute].mean() for b in (b_ref, b_opt)], "°C",
+             "Ist es im Mittel kühler, kommt ein Teil der Ersparnis daher und nicht vom Verschieben."),
+            (q[3], "Raumtemperatur um 24 Uhr", [b.raum_c[n_heute] for b in (b_ref, b_opt)], "°C",
+             "Mehr oder weniger Wärme als um 0 Uhr (Raum und Warmwasser) zählt in den Tageskosten mit dem Strom, den sie am Folgetag "
+             "kostet: " + euro(waermeaenderung_ct(erg, tag, True), True) + ".")):
+        spalte.metric(titel, zahl(werte[1], einheit), f"wie geplant {zahl(werte[0], einheit)}", delta_color="off", delta_arrow="off", help=hilfe)
+    f = make_subplots(specs=[[{"secondary_y": True}]])
+    f.add_scatter(x=x, y=b_opt.strom_kw - b_opt.stab_kw, name="Wärmepumpe optimiert", stackgroup="w", fillcolor=FARBEN[WAERMEPUMPE],
+                  line=dict(width=0, shape="hv"))
+    if b_opt.stab_kw.max() > 1e-3:
+        f.add_scatter(x=x, y=b_opt.stab_kw, name="Heizstab optimiert", stackgroup="w", fillcolor="#7f1d1d", line=dict(width=0, shape="hv"))
+    f.add_scatter(x=x, y=b_ref.strom_kw, name="Leistung wie geplant", line=dict(color="#888", width=1, dash="dot", shape="hv"))
+    f.update_traces(hovertemplate="%{y:.2f} kW")
+    xs = x.append(x[-1:] + pd.Timedelta(minutes=15))
+    for werte, titel, linie in ((b_opt.raum_c, "Raumtemperatur optimiert", dict(color="#111", width=2)),
+                                (b_ref.raum_c, "Raumtemperatur wie geplant", dict(color="#111", width=1.2, dash="dash"))):
+        f.add_scatter(x=xs, y=werte, name=titel, line=linie, hovertemplate="%{y:.1f} °C", secondary_y=True)
+    for grenze in (wp.t_min, wp.t_max):
+        f.add_scatter(x=[xs[0], xs[-1]], y=[grenze, grenze], name="Komfortband", legendgroup="band", showlegend=grenze == wp.t_min,
+                      mode="lines", hoverinfo="skip", line=dict(color="#dc2626", width=1, dash="dot"), secondary_y=True)
+    f.update_layout(height=360, hovermode="x unified", legend=dict(orientation="h", y=-0.3), margin=dict(t=10, l=10, r=10, b=10))
+    f.update_xaxes(title_text="Uhrzeit (Ortszeit, Tag und Folgetag)")
+    gleiche_zeitachse(f)
+    f.update_yaxes(title_text="Leistung in kW", rangemode="tozero", secondary_y=False)
+    unten = min(wp.t_min, b_opt.raum_c.min(), b_ref.raum_c.min())
+    oben_c = max(wp.t_max, b_opt.raum_c.max(), b_ref.raum_c.max())
+    f.update_yaxes(title_text="Raumtemperatur in °C", range=[unten - (oben_c - unten), oben_c + 0.3], showgrid=False,
+                     tickvals=list(range(int(np.ceil(unten)), int(oben_c) + 1)), secondary_y=True)
+    st.plotly_chart(f, width="stretch", key="fig_wp")
+    aussen = WETTER.loc[erg.index[heute], "aussen_c"]
+    st.caption(f"Außentemperatur am gewählten Tag: {aussen.min():.1f} bis {aussen.max():.1f} °C, im Mittel {aussen.mean():.1f} °C."
+               .replace(".", ",", 3))
+
 if speicher:
     st.subheader("Batteriespeicher")
     st.caption("Dargestellt für den dynamischen Tarif, optimiert. Der Ladestand um 0 Uhr ist der vom Ende des Vortags: Alle Tage ab dem "
-               "01.01. werden mit den Einstellungen links nacheinander gerechnet. Geplant wird über beide Tage, am nächsten Tag wird mit "
+               + f"{kette_ab or date(JAHR, 1, 1):%d.%m.} werden" + " mit den Einstellungen links nacheinander gerechnet. Geplant wird über beide Tage, am nächsten Tag wird mit "
                "neuen Preisen neu geplant. Die Kacheln gelten für den gewählten Tag.")
     plan, plan_ref = erg.speicher_opt, erg.speicher_ref
     aus_pv = speicher_aus_pv_kw(erg, True)
@@ -580,8 +660,8 @@ if speicher:
 if geraete:
     st.subheader("Beitrag der einzelnen Geräte")
     gespart = summe[DYN_REF] - k_opt
-    st.markdown(f"{'Verschieben und Speichersteuerung sparen' if speicher else 'Verschieben spart'} an diesem Tag **{euro(gespart)}**"
-                + (f" ({gespart / ref * 100:.0f} % der Gerätekosten)." if ref > 0 and not ANLAGEN else "."))
+    st.markdown(f"{'Verschieben, Speicher und Wärmepumpe sparen' if speicher and wp else 'Verschieben und Speichersteuerung sparen' if speicher else 'Verschieben und Wärmepumpe sparen' if wp else 'Verschieben spart'} an diesem Tag **{euro(gespart)}**"
+                + (f" ({gespart / ref * 100:.0f} % der Gerätekosten)." if ref > 0 and not ANLAGEN and not wp else "."))
     if speicher:
         st.caption("Der Speicher ist in der Tabelle nicht enthalten: Gerätestrom, der aus ihm kommt, zählt hier wie Netzstrom.")
     if pv_an:
@@ -634,6 +714,11 @@ with st.expander("So wird gerechnet"):
   Liegt um 24 Uhr mehr Strom im Speicher als um 0 Uhr, wird das gutgeschrieben, sonst abgezogen. Wert je kWh: so viel, wie eine
   zusätzliche kWh am Folgetag spart (Schattenpreis der Optimierung).
   Ohne PV bringt er beim Festpreis nichts. Anschaffung, Alterung und Standby-Verbrauch sind nicht enthalten.
+- **Wärmepumpe** (wenn eingeschaltet): Vaillant aroTHERM plus VWL 75/8.1 aus dem Daten-Logbuch. Das Haus ist ein einziger Raum, der Wärme speichert
+  ({WP_PARAMETER['speicherfaehigkeit_kwh_k']:.2f} kWh je °C) und verliert ({WP_PARAMETER['ua_kw_k']:.2f} kW je °C Unterschied zu draußen). Personen, Geräte und Sonne heizen mit.
+  Der COP hängt nur von der Außentemperatur ab. Je Viertelstunde heizt sie oder macht Warmwasser, mindestens 30 Minuten am Stück.
+  „Wie geplant“ hält ein Thermostat 20,5 °C, optimiert schwankt die Raumtemperatur im gewählten Band. Raumtemperatur und Warmwasser gehen
+  auf den nächsten Tag über, dafür rechnet die App 7 bis 13 Tage vor dem gewählten Tag mit. Dann beginnt auch der Batteriespeicher dort.
 - **Daten:** Stand des Excel-Datenlogbuchs. Aktualisieren mit `python daten_aus_logbuch.py <Logbuch.xlsx>`.
 - **Haushalt SFH28 (Annahme):** gemessene Viertelstundenwerte 2019 (WPuQ), übertragen auf 2026. Jeder Tag bekommt
   einen Tag aus 2019 mit gleichem Tagtyp, in der Regel mit gleichem Wochentag (Feiertage NRW).
@@ -652,7 +737,7 @@ with st.expander("So wird gerechnet"):
   (Binärvariable je möglicher Startzeit zwischen geplantem Start und „fertig in max. h“). Das E-Auto lädt je
   Viertelstunde gar nicht oder mit mindestens 6 A je Phase bis 11 kW zwischen Ankunft und Abfahrt, bis der
   gewählte Ladestand erreicht ist. Vergleich „wie geplant“: laden ab Ankunft mit der höchsten erlaubten Leistung.
-  Der Hausanschluss begrenzt Haushalt + Geräte. Die § 14a-Dimmung begrenzt nur die Wallbox.
+  Der Hausanschluss begrenzt Haushalt + Geräte. Die § 14a-Dimmung begrenzt nur Wallbox und Wärmepumpe.
 - **Validierung:** Ohne Grenze und mit E-Auto am Stück liefert das MILP dieselben Kosten wie das vollständige
   Durchrechnen aller Startzeiten je Gerät (automatischer Test).
 - Die Preise im Fenster gelten als bekannt. Tatsächlich stehen die Preise des Folgetags erst nach der Day-Ahead-Auktion

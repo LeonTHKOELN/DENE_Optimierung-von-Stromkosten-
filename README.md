@@ -2,7 +2,7 @@
 
 Streamlit-App: Für einen gewählten Tag vergleicht sie die Stromkosten des ganzen Haushalts beim Festpreis und beim
 dynamischen Tarif (festes Netzentgelt oder § 14a Modul 3) und zeigt, wie viel das Verschieben von Waschtrockner,
-Spülmaschine und E-Auto zusätzlich spart, auf Wunsch mit PV-Anlage. Eine zweite Ansicht rechnet das ganze Jahr.
+Spülmaschine und E-Auto zusätzlich spart, auf Wunsch mit PV-Anlage, Batteriespeicher und Wärmepumpe. Eine zweite Ansicht rechnet das ganze Jahr.
 
 ## Installation und Start
 
@@ -22,7 +22,7 @@ Später genügen `source .venv/bin/activate` und die letzte Zeile. Tests: `pytho
 
 ## Bedienung
 
-- **Seitenleiste:** oben zwei eingeklappte Bereiche, darunter § 14a Modul 3, PV-Anlage, Batteriespeicher und die steuerbaren Geräte mit
+- **Seitenleiste:** oben zwei eingeklappte Bereiche, darunter § 14a Modul 3, PV-Anlage, Batteriespeicher, Wärmepumpe und die steuerbaren Geräte mit
   geplantem Start und „fertig in max. h“ (Flexibilitätsfenster).
   - „Preise anpassen“: Festpreis, Lieferantenaufschlag, Stromsteuer 2027
   - „Haushalt und Netzanschluss“: Haushaltslast (SFH28 oder H25), Hausanschluss, § 14a-Dimmung
@@ -47,7 +47,7 @@ Datenstand ist das Excel-Datenlogbuch (aktuell `Daten-Logbuch_8.xlsx`). Nach Än
 python daten_aus_logbuch.py "Pfad/zu/Daten-Logbuch_8.xlsx"
 ```
 
-Das Skript schreibt SFH28, H25, Börsenpreise, Geräteprofile, Nutzungen, Strahlung und PV-Parameter neu nach `daten/`. Netzentgelte, Umlagen,
+Das Skript schreibt SFH28, H25, Börsenpreise, Geräteprofile, Nutzungen, Strahlung, Temperatur, PV- und Wärmepumpen-Parameter neu nach `daten/`. Netzentgelte, Umlagen,
 Festpreis, E-Auto und Hausanschluss stehen als Konstanten im Code und müssen bei Änderungen dort angepasst werden.
 
 ## Modell
@@ -67,7 +67,7 @@ Festpreis, E-Auto und Hausanschluss stehen als Konstanten im Code und müssen be
 | Geräte | gemessene Mittelprofile (Waschen 0,48 / Trocknen 1,46 / Waschtrockner 1,94 / Spülen 0,88 kWh) | DEDDIAG Haus 12, Wenninger et al. 2021, doi:10.1038/s41597-021-00963-2 |
 | E-Auto | Strecke, Akku, Ladestand bei Abfahrt, Ankunft und Abfahrt wählbar; Energie = km × 18,1 kWh/100 km ab Steckdose; 11-kW-Wallbox, mindestens 6 A je Phase (dreiphasig 4,1 kW, fest); zusätzlich zum Haushalt | KBA 2025, ADAC Ecotest, VW Newsroom, Stute et al. 2024 |
 | Hausanschluss | Haushalt + Geräte ≤ 30 kW (einstellbar) | Netze BW (3 × 50 A, 1–2 Wohneinheiten), § 11 Abs. 3 NAV |
-| § 14a-Dimmung | optional: nur Wallbox ≤ 4,2 kW im gewählten Zeitraum, auch in der Referenz | BNetzA BK6-22-300, Anlage 1, Ziffer 4.5 |
+| § 14a-Dimmung | optional, im gewählten Zeitraum: Wallbox ≤ 4,2 kW, Wärmepumpe mit Heizstab ≤ 4,8 kW, beide zusammen ≤ 8,16 kW, auch in der Referenz | BNetzA BK6-22-300, Anlage 1, Ziffer 4.5 |
 | Optimierung | gemeinsames MILP für alle Geräte (PuLP 2.x, Solver CBC): Blockgeräte als Binärvariablen je Startzeit, E-Auto aus oder Mindestleistung bis 11 kW je Viertelstunde bis zur Abfahrt (eine Rest-Viertelstunde erlaubt), Hausanschluss- und § 14a-Grenze. Validiert gegen vollständige Enumeration | Stute et al. 2024 (Formulierung E-Auto) |
 
 ### PV-Anlage
@@ -125,6 +125,45 @@ Energiebilanz je Viertelstunde: **Haushalt + Geräte + Laden − PV − Entladen
 - Mit PV oder Speicher endet die Suche nach 5 s mit der besten gefundenen Lösung. Das betrifft nur wenige Tage.
 - Werte in `daten/speicher_parameter.csv`. Sie kommen noch nicht automatisch aus dem Excel-Logbuch.
 
+### Wärmepumpe
+
+Vaillant aroTHERM plus VWL 75/8.1 (Luft-Wasser) mit Heizstab, Parameter aus dem Daten-Logbuch, Blatt `Waermepumpe_SFH28`. Sie heizt das Haus
+und den Warmwasserspeicher. Beide dienen als Wärmespeicher. Ihr Strom kommt zum Haushalt dazu (SFH28 hat dafür einen eigenen Zähler).
+
+| Größe | Wert | Herkunft |
+|---|---|---|
+| Raumtemperatur | 19 bis 22 °C, in der App 17 bis 25 °C | Vorgabe der Gruppe |
+| Laufzeit und Stillstand | jeweils mindestens 30 min | Vorgabe der Gruppe, Stillstand eigene Annahme |
+| Leistung | bis 3,5 kW, Heizstab bis 8,5 kW | Datenblatt |
+| COP Heizen / Warmwasser | 2,94 / 2,13 bei −7 °C, 4,10 / 2,52 bei 2 °C, 4,94 / 2,82 ab 7 °C, dazwischen linear | Datenblatt |
+| Wärmeverlust, Wärmespeicherung | 0,27 kW/K, 13,05 kWh/K | Annahmen, im Logbuch hergeleitet |
+| Warmwasser | 3 × 1,45 kWh + 1,69 kWh Verlust je Tag, nutzbarer Speicher 2,19 kWh | IKZ-Haustechnik, Datenblatt |
+| Uhrzeiten Warmwasser | Zapfprofil M, auf den Tagesbedarf skaliert | Verordnung (EU) Nr. 814/2013, Anhang III |
+
+- **Raumtemperatur:** T(t+1) = T(t) + Δt / C × (Wärmepumpe + Heizstab + Personen und Geräte + Sonne − UA × (T(t) − T außen))
+- **Wie geplant:** Ein Thermostat hält 20,5 °C, ohne auf den Preis zu achten.
+- **Optimiert:** Das MILP wählt die Raumtemperatur im Komfortband. Je Viertelstunde heizt die Wärmepumpe oder macht Warmwasser. Am Ende
+  des Folgetags muss das Haus wieder 20,5 °C haben, sonst kühlt es zum Schluss aus.
+- **Sommer:** Über der Obergrenze ist nur das Heizen gesperrt, das Haus darf durch die Sonne wärmer werden. Gekühlt wird nicht.
+- **Wetter:** Die Außentemperatur ist für 24 Stunden bekannt. Für den Folgetag gilt die Temperatur des gewählten Tages zur selben Uhrzeit.
+- **Festpreis:** Auch er wird optimiert, denn kühlere Räume und mehr PV-Eigenverbrauch sparen dort ebenfalls.
+- **Tageskosten:** Ist das Haus um 24 Uhr wärmer als um 0 Uhr, wird das gutgeschrieben, sonst abgezogen. Wert = Strom, den dieselbe Wärme am
+  Folgetag zum mittleren Preis kostet. Muss dann nicht geheizt werden, ist sie nichts wert.
+- **Verkettung:** Ein Tag rechnet einige Sekunden. Die Tagesansicht beginnt deshalb 7 bis 13 Tage vor dem gewählten Tag statt am 01.01., auch
+  für den Batteriespeicher. In der Jahresansicht ist jeder Monat eine eigene Kette mit 7 Tagen Vorlauf.
+- **Kühlere Räume:** Die Jahresansicht trennt die Ersparnis: erst Thermostat auf der Untergrenze (19 °C) statt 20,5 °C, dann das Verschieben.
+- **Genauigkeit:** Die Suche endet bei 5 ct Abstand zum Optimum oder nach 5 s. Am Folgetag gelten Mindestleistung und Mindestlaufzeit nur näherungsweise.
+- **Vereinfachungen:** ein Raum ohne Verzögerung der Fußbodenheizung (Verschieben wird eher überschätzt), COP nur von der Außentemperatur
+  abhängig, kein Abtauen, keine Anlaufverluste (Verbrauch eher zu niedrig).
+
+Ergebnis der Jahresrechnung (355 Tage, dynamischer Tarif mit Modul 3, mit Fixkosten, Band 19 bis 22 °C):
+
+| Ausstattung | wie geplant | davon durch kühlere Räume | durch Steuerung | optimiert |
+|---|---|---|---|---|
+| Haushalt + Wärmepumpe | 2.520 € | −167 € | −219 € | 2.134 € |
+| dazu PV und Speicher | 1.081 € | −131 € | −233 € | 717 € |
+| dazu E-Auto | 1.693 € | −145 € | −512 € | 1.037 € |
+
 ### Jahresrechnung
 
 - Zeitraum: Tage mit Börsenpreisen für den Tag und den Folgetag, 01.01. bis 21.12.2026 (355 Tage).
@@ -151,7 +190,7 @@ Energiebilanz je Viertelstunde: **Haushalt + Geräte + Laden − PV − Entladen
 - Die Wettervorhersage reicht 24 Stunden: Der PV-Ertrag ist um 0 Uhr nur für den gewählten Tag bekannt. Für den Folgetag gilt je Uhrzeit
   der Durchschnitt der letzten sieben Tage. Die Vorhersage für den gewählten Tag gilt als fehlerfrei. Börsenpreise und
   Haushaltslast sind weiterhin für beide Tage bekannt. Anschaffungskosten der PV-Anlage sind nicht enthalten.
-- Wärmepumpe und Heizstab sind noch nicht enthalten.
+- Der Heizstab ist nur als Teil der Wärmepumpe enthalten, nicht als eigener Verbraucher für PV-Überschuss.
 
 ## Dateien
 
@@ -164,6 +203,7 @@ Energiebilanz je Viertelstunde: **Haushalt + Geräte + Laden − PV − Entladen
 - `dene_shift/preise.py` – Energy-Charts-CSV einlesen
 - `dene_shift/pv.py` – PV-Leistung, Einspeisevergütung und Abregelung
 - `dene_shift/speicher.py` – Batteriespeicher: Parameter, Ladestand, Betrieb ohne Preissteuerung
+- `dene_shift/waermepumpe.py` – Wärmepumpe, Haus und Warmwasserspeicher, Thermostat
 - `dene_shift/tarif.py` – dynamischer Preis und Modul-3-Zeitfenster
 - `dene_shift/netz.py` – Hausanschluss, Mindestleistung und Dimmung nach § 14a
 - `dene_shift/optimierung.py` – MILP für alle Geräte gemeinsam (Leistungsgrenzen, E-Auto)
@@ -172,8 +212,8 @@ Energiebilanz je Viertelstunde: **Haushalt + Geräte + Laden − PV − Entladen
 - `dene_shift/jahr.py` – Jahresrechnung, Verteilung der Geräteläufe
 - `dene_shift/tageskosten.py` – Tageskosten des ganzen Haushalts je Tarif, Fixkosten
 - `daten/parameter_eauto_netz.csv` – Parameter mit Quellen
-- `daten/` – SFH28 2026, H25, Geräteprofile, Nutzungen, Börsenpreise 2026 (bis 22.12.), Strahlung (bis 23.12.),
-  PV-Parameter. Nicht mehr verwendet:
+- `daten/` – SFH28 2026, H25, Geräteprofile, Nutzungen, Börsenpreise 2026 (bis 22.12.), Strahlung und Temperatur (bis 23.12.),
+  PV- und Wärmepumpen-Parameter. Nicht mehr verwendet:
   `bdew_h25.csv`, `energy_charts_DE-LU_2025.csv`
 
 Lizenzen: Code MIT; H25 über demandlib (MIT); DEDDIAG CC BY 4.0; SFH28-Lastdaten aus WPuQ v2.0 (Schlemminger et al.,

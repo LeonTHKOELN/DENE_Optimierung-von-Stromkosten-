@@ -7,6 +7,10 @@ herausgerechnet ist. Das E-Auto lädt jeden Tag.
 Ohne Speicher wird jeder Tag für sich geplant. Mit Speicher sind die Tage verkettet (``kette.py``). Dann zählen die
 Kosten am Zähler je Kalendertag. Was am letzten Tag im Speicher bleibt, wird nicht gutgeschrieben.
 
+Mit Wärmepumpe wäre eine Kette über das ganze Jahr zu langsam. Jeder Monat ist deshalb eine eigene Kette mit sieben Tagen
+Vorlauf, die Monate laufen gleichzeitig. Zusätzlich wird ein Thermostat an der Untergrenze des Komfortbands gerechnet
+(Spalten ``…_kalt``): So lässt sich die Ersparnis durch Verschieben von der Ersparnis durch kühlere Räume trennen.
+
 Einheiten: Kosten in ct brutto, Energie in kWh.
 """
 from __future__ import annotations
@@ -22,9 +26,11 @@ import pandas as pd
 
 from .auswertung import tag_konkret
 from .geraete import STANDARD_GERAETE, Geraet
-from .kette import Kette, parallel
+from .kette import VORLAUF_TAGE, Kette, parallel
+from .speicher import eigenverbrauch
 from .tageskosten import (fixkosten_ct, geraete_mit_pv, kosten_dynamisch, kosten_festpreis, netzkosten_ct,
                           tagesenergie_kwh)
+from .waermepumpe import WETTER, thermostat, umgebung
 
 NETZ = {False: "netz_fest", True: "modul3"}
 
@@ -90,9 +96,14 @@ def _je_geraet(e, m3: bool, pv: bool) -> dict:
 
 
 def _eine_kette(art: str, preis: pd.Series, last_kw: pd.Series, plan: list[list[Geraet]], optionen: dict,
-                tage: list[pd.Timestamp], fertig: Callable[[], None]) -> dict[pd.Timestamp, tuple[dict, dict, bool]]:
-    """Alle Tage eines Tarifs mit Speicher. ``art``: "fest" oder ein Wert aus ``NETZ``."""
-    kette = Kette(preis, last_kw, lambda t: plan[t.day_of_year - 1], optionen)
+                tage: list[pd.Timestamp], letzter: pd.Timestamp, fertig: Callable[[], None]) -> dict[pd.Timestamp, tuple[dict, dict, bool]]:
+    """Aufeinanderfolgende Tage eines Tarifs. ``art``: "fest" oder ein Wert aus ``NETZ``."""
+    wp = optionen.get("waermepumpe")
+    beginn = max(tage[0] - pd.Timedelta(days=VORLAUF_TAGE), pd.Timestamp(tage[0].year, 1, 1)) if wp else None
+    kette = Kette(preis, last_kw, lambda t: plan[t.day_of_year - 1], optionen, beginn=beginn)
+    if wp:
+        kette.start(tage[0], fertig)
+    rest = []                               # Referenzlast ohne Wärmepumpe, für das Thermostat an der Untergrenze
     m3 = art == NETZ[True]
     ergebnis = {}
     for tag in tage:
@@ -100,13 +111,35 @@ def _eine_kette(art: str, preis: pd.Series, last_kw: pd.Series, plan: list[list[
         k = {}
         for o, name in ((False, "geplant"), (True, "optimiert")):
             k[f"{art}_{name}"] = netzkosten_ct(e, tag, o) + (0 if art == "fest" else fixkosten_ct(m3))
-            if tag == tage[-1]:         # Geräte, die nach dem letzten Tag noch laufen: zum vollen Netzpreis
+            if tag == letzter:          # Geräte, die nach dem letzten Tag noch laufen: zum vollen Netzpreis
                 nach = e.index.date > tag.date()
                 k[f"{art}_{name}"] += float(np.nansum(sum(e.lastgang_kw(o).values(), np.zeros(len(nach)))[nach] * e.preis_ct[nach]) / 4)
         k["kwh"] = sum(tagesenergie_kwh(e, tag).values())
+        if wp:
+            n = int((e.index.date == tag.date()).sum())
+            sonst = e.basis_kw(False) + sum(e.lastgang_kw(False).values(), np.zeros(len(e.index))) - e.wp_ref.strom_kw
+            leer = np.zeros(n)
+            rest.append(pd.DataFrame({"last": sonst[:n], "pv": leer if e.pv_kw is None else e.pv_kw[:n], "preis": e.preis_ct[:n],
+                                      "verguetung": leer if e.verguetung_ct is None else e.verguetung_ct[:n]}, index=e.index[:n]))
         ergebnis[tag] = k, {} if art == "fest" else _je_geraet(e, m3, e.pv_kw is not None), e.status != "Optimal"
         fertig()
+    if wp:
+        zusatz = 0 if art == "fest" else fixkosten_ct(m3)
+        for tag, ct in _kalt(pd.concat(rest), wp.t_min, optionen.get("speicher")).items():
+            ergebnis[tag][0][f"{art}_kalt"] = ct + zusatz
     return ergebnis
+
+
+def _kalt(df: pd.DataFrame, soll_c: float, speicher) -> dict[pd.Timestamp, float]:
+    """Kosten am Zähler je Tag, wenn das Thermostat auf der Untergrenze steht. Geräte und Speicher wie geplant."""
+    w = WETTER.loc[df.index]
+    last = df["last"].to_numpy() + thermostat(umgebung(df.index, w["aussen_c"].to_numpy(), w["strahlung"].to_numpy()), soll_c).strom_kw
+    saldo = last - df["pv"].to_numpy()
+    if speicher is not None:
+        f = eigenverbrauch(speicher, last, df["pv"].to_numpy(), len(df), 0.0)
+        saldo = saldo + f.laden_kw - f.entladen_kw
+    kosten = pd.Series((df["preis"] * np.maximum(saldo, 0) - df["verguetung"] * np.maximum(-saldo, 0)) / 4, index=df.index)
+    return {pd.Timestamp(t): float(k) for t, k in kosten.groupby(df.index.date).sum().items()}
 
 
 def _ein_tag(tag: pd.Timestamp, geraete: list[Geraet], preise: dict[bool, pd.Series], last_kw: pd.Series,
@@ -136,12 +169,12 @@ def _ein_tag(tag: pd.Timestamp, geraete: list[Geraet], preise: dict[bool, pd.Ser
 def jahreskosten(preise: dict[bool, pd.Series], last_kw: pd.Series, geraete: list[Geraet], festpreis_ct: float,
                  optionen: dict, tage: list[pd.Timestamp] | None = None,
                  fortschritt: Callable[[float], None] | None = None) -> Jahr:
-    """Rechnet alle ``tage`` durch. Mit Speicher müssen es alle Tage ab dem 01.01. sein.
+    """Rechnet alle ``tage`` durch. Mit Speicher oder Wärmepumpe müssen es alle Tage ab dem 01.01. sein.
 
     Args:
         preise: Endpreis brutto in ct/kWh, ``{False: festes Netzentgelt, True: Modul 3}``.
         last_kw: Haushaltslast nach Abzug der gewählten Geräte.
-        optionen: weitere Argumente für ``tag_konkret`` (Hausanschluss, PV, Speicher, E-Auto).
+        optionen: weitere Argumente für ``tag_konkret`` (Hausanschluss, PV, Speicher, E-Auto, Wärmepumpe).
         fortschritt: wird mit dem erledigten Anteil (0 bis 1) aufgerufen.
     """
     tage = tage if tage is not None else rechenbare_tage(preise[False])
@@ -154,7 +187,8 @@ def jahreskosten(preise: dict[bool, pd.Series], last_kw: pd.Series, geraete: lis
         je_geraet[t] |= werte[1]
         verletzt += werte[2]
 
-    if optionen.get("speicher") is None:
+    wp = optionen.get("waermepumpe")
+    if optionen.get("speicher") is None and wp is None:
         # Threads genügen: Der Solver läuft als eigenes Programm und nutzt so mehrere Kerne
         with ThreadPoolExecutor(max_workers=cpu_count() or 2) as pool:
             auftraege = {pool.submit(_ein_tag, t, plan[t.day_of_year - 1], preise, last_kw, festpreis_ct, optionen): t
@@ -166,16 +200,18 @@ def jahreskosten(preise: dict[bool, pd.Series], last_kw: pd.Series, geraete: lis
     else:
         pv = optionen.get("pv_kw") is not None
         reihen = {NETZ[m3]: p for m3, p in preise.items()}
-        if pv:                              # ohne PV ist beim Festpreis die Uhrzeit egal, der Speicher bleibt aus
+        if pv or wp:                        # sonst ist beim Festpreis die Uhrzeit egal, der Speicher bleibt aus
             reihen["fest"] = pd.Series(float(festpreis_ct), index=last_kw.index)
-        ketten = parallel([partial(_eine_kette, art, p, last_kw, plan, optionen, tage) for art, p in reihen.items()],
-                          len(reihen) * len(tage), fortschritt)
+        abschnitte = [[t for t in tage if t.month == m] for m in sorted({t.month for t in tage})] if wp else [tage]
+        vorlauf = sum(min((a[0] - pd.Timestamp(a[0].year, 1, 1)).days, VORLAUF_TAGE) for a in abschnitte) if wp else 0
+        ketten = parallel([partial(_eine_kette, art, p, last_kw, plan, optionen, a, tage[-1])
+                           for a in abschnitte for art, p in reihen.items()], len(reihen) * (len(tage) + vorlauf), fortschritt)
         for kette in ketten:
             for t, werte in kette.items():
                 merke(t, werte)
         for k in zeilen.values():
             k["fest_ohne_anlage"] = k["kwh"] * festpreis_ct
-            if not pv:
+            if "fest_geplant" not in k:
                 k["fest_geplant"] = k["fest_optimiert"] = k["fest_ohne_anlage"]
     kosten = pd.DataFrame.from_dict(zeilen, orient="index").sort_index()
     namen = list(dict.fromkeys(g.name for tag in plan for g in tag))

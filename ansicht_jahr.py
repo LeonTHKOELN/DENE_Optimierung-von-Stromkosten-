@@ -11,21 +11,23 @@ import streamlit as st
 from dene_shift.jahr import NETZ, Jahr, jahreskosten, rechenbare_tage
 
 MONATE = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"]
-EFFEKT_FARBEN = {"anlage": "#c2410c", "tarif": "#4c78a8", "netz": "#f58518", "steuerung": "#1e9e6a"}
+EFFEKT_FARBEN = {"anlage": "#c2410c", "tarif": "#4c78a8", "netz": "#f58518", "steuerung": "#1e9e6a", "kalt": "#64748b"}
 
 
 def eur(ct: float, vorzeichen: bool = False) -> str:
     return f"{ct / 100:{'+' if vorzeichen else ''},.0f} €".replace(",", ".").replace("-0 €", "0 €").replace("+0 €", "0 €")
 
 
-def _effekte(k: pd.DataFrame, modul3: bool, anlagen: str, pv: bool, steuerung: str) -> list[tuple[str, str, pd.Series]]:
+def _effekte(k: pd.DataFrame, modul3: bool, anlagen: str, pv: bool, steuerung: str, wp: bool) -> list[tuple[str, str, pd.Series]]:
     """Zerlegt die Ersparnis in Schritte (Schlüssel, Name, Ersparnis je Tag in ct). Die Summe ist die Gesamtersparnis."""
     netz = NETZ[modul3]
     schritte = [("anlage", anlagen, k["fest_ohne_anlage"] - k["fest_geplant"])] if pv else []
     schritte.append(("tarif", "Dynamischer Stromtarif", k["fest_geplant"] - k["netz_fest_geplant"]))
     if modul3:
         schritte.append(("netz", "Netzentgelt Modul 3", k["netz_fest_geplant"] - k["modul3_geplant"]))
-    schritte.append(("steuerung", steuerung, k[f"{netz}_geplant"] - k[f"{netz}_optimiert"]))
+    if wp:
+        schritte.append(("kalt", "Kühlere Räume", k[f"{netz}_geplant"] - k[f"{netz}_kalt"]))
+    schritte.append(("steuerung", steuerung, k[f"{netz}_{'kalt' if wp else 'geplant'}"] - k[f"{netz}_optimiert"]))
     return schritte
 
 
@@ -36,16 +38,20 @@ def _layout(f: go.Figure, hoehe: int, **mehr) -> None:
 def zeige(schluessel: tuple, preise: dict[bool, pd.Series], last_kw: pd.Series, geraete: list, festpreis: float,
           optionen: dict, modul3: bool, farben: dict[str, str], dimm_an: bool) -> None:
     pv, speicher = optionen.get("pv_kw") is not None, optionen.get("speicher") is not None
+    wp = optionen.get("waermepumpe")
     tage = rechenbare_tage(preise[False])
     if not geraete:
         st.info("Links ist kein steuerbares Gerät ausgewählt. Die Ersparnis durch Lastverschiebung ist deshalb 0"
-                + (", es wirkt nur der Speicher." if speicher else "."))
+                + (", es wirken nur Speicher und Wärmepumpe." if speicher and wp else ", es wirkt nur der Speicher." if speicher else
+                   ", es wirkt nur die Wärmepumpe." if wp else "."))
     ablage = st.session_state.setdefault("jahr_ergebnisse", {})
     if schluessel not in ablage:
         st.write(f"Die Jahresrechnung optimiert alle {len(tage)} Tage mit Börsenpreisen, für festes Netzentgelt und Modul 3. "
                  + ("Jeder Tag beginnt mit dem Ladestand, mit dem der Speicher den Vortag beendet. " if speicher else "")
+                 + ("Mit Wärmepumpe ist jeder Monat eine eigene Rechnung mit sieben Tagen Vorlauf. " if wp else "")
                  + "Sie nutzt alle Einstellungen links.")
-        st.caption("Dauer: rund 20 Sekunden, mit Batteriespeicher rund 2 bis 3 Minuten. Nach einer geänderten Einstellung ist eine neue "
+        st.caption("Dauer: rund 20 Sekunden, mit Batteriespeicher rund 2 bis 3 Minuten"
+                   + (", mit Wärmepumpe je nach Rechner und Auswahl rund 5 bis 20 Minuten" if wp else "") + ". Nach einer geänderten Einstellung ist eine neue "
                    "Rechnung nötig, nur Modul 3 lässt sich ohne neue Rechnung umschalten.")
         if not st.button("Jahr berechnen", type="primary", key="jahr_start"):
             return
@@ -53,17 +59,19 @@ def zeige(schluessel: tuple, preise: dict[bool, pd.Series], last_kw: pd.Series, 
         ablage[schluessel] = jahreskosten(preise, last_kw, geraete, festpreis, optionen, tage,
                                           lambda a: balken.progress(a, text=f"{a * len(tage):.0f} von {len(tage)} Tagen"))
         st.rerun()
-    _ergebnis(ablage[schluessel], geraete, modul3, pv, speicher, farben, dimm_an)
+    _ergebnis(ablage[schluessel], geraete, modul3, pv, speicher, wp, farben, dimm_an)
 
 
-def _ergebnis(j: Jahr, geraete: list, modul3: bool, pv: bool, speicher: bool, farben: dict[str, str], dimm_an: bool) -> None:
+def _ergebnis(j: Jahr, geraete: list, modul3: bool, pv: bool, speicher: bool, wp, farben: dict[str, str], dimm_an: bool) -> None:
     k = j.kosten
     netz = NETZ[modul3]
     # Ohne PV hat der Speicher in „wie geplant“ nichts zu laden, sein Nutzen steckt dann ganz in der Steuerung
     anlagen = "PV-Anlage" + (" und Speicher" if speicher else "")
     steuerung = (("Verschieben + Speicher" if speicher else "Lastverschiebung") if geraete else
                  "Speichersteuerung" if speicher else "Abregelung bei negativem Preis" if pv else "Lastverschiebung")
-    effekte = _effekte(k, modul3, anlagen, pv, steuerung)
+    if wp:
+        steuerung = " + ".join(["Verschieben"] + ["Speicher"] * speicher + ["Wärmepumpe"])
+    effekte = _effekte(k, modul3, anlagen, pv, steuerung, wp is not None)
     start, ende = k["fest_ohne_anlage"].sum(), k[f"{netz}_optimiert"].sum()
     gesamt = start - ende
     name_start = "Festpreis" + (" ohne PV" if pv else "")
@@ -76,7 +84,10 @@ def _ergebnis(j: Jahr, geraete: list, modul3: bool, pv: bool, speicher: bool, fa
              "tarif": "Dynamischer Tarif mit festem Netzentgelt gegenüber Festpreis, Geräte wie geplant.",
              "netz": "Modul 3 gegenüber festem Netzentgelt, Geräte wie geplant. Enthält die pauschale Reduzierung nach Modul 1 "
                      "(95,58 €/a netto), die es zu Modul 3 immer dazu gibt.",
-             "steuerung": "Optimiert gegenüber wie geplant, beide im dynamischen Tarif."
+             "kalt": "Thermostat auf der Untergrenze des Komfortbands statt auf 20,5 °C. Diese Ersparnis kommt nur daher, dass es "
+                     "im Haus kühler ist, nicht vom Verschieben.",
+             "steuerung": ("Optimiert gegenüber einem Thermostat auf der Untergrenze" if wp else "Optimiert gegenüber wie geplant")
+                          + ", beide im dynamischen Tarif."
                           + (" Enthält die Abregelung der PV-Anlage bei negativem Endpreis." if pv else "")}
     for s, (key, name, werte) in zip(spalten[1:], effekte):
         s.metric(name, eur(werte.sum()), help=hilfe[key])
@@ -111,7 +122,7 @@ def _ergebnis(j: Jahr, geraete: list, modul3: bool, pv: bool, speicher: bool, fa
     f = go.Figure()
     for art, titel, farbe in (("geplant", "wie geplant", "#c9ced6"), ("optimiert", "optimiert", EFFEKT_FARBEN["steuerung"])):
         summen = [k[f"{t}_{art}"].sum() for t in tarife.values()]
-        if art == "optimiert" and not pv:
+        if art == "optimiert" and not pv and not wp:
             summen[0] = None                   # ohne PV ist beim Festpreis die Uhrzeit egal
         f.add_bar(x=list(tarife), y=[None if s is None else s / 100 for s in summen], name=titel, marker_color=farbe,
                   text=["" if s is None else eur(s) for s in summen], textposition="outside")

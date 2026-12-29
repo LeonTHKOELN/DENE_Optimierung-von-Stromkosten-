@@ -1,0 +1,25 @@
+parameter;wert;einheit;bezeichnung
+raum_min_c;19.0;°C;Raumtemperatur, Untergrenze
+raum_max_c;22.0;°C;Raumtemperatur, Obergrenze
+raum_soll_c;20.5;°C;Raumtemperatur zu Beginn
+leistung_max_kw;3.5;kW;Maximale elektrische Leistung
+heizstab_kw;8.5;kW;Leistung elektrischer Heizstab
+cop_m7;2.94;–;COP bei −7 °C (A-7/W35)
+cop_2;4.1;–;COP bei 2 °C (A2/W35)
+cop_7;4.94;–;COP bei 7 °C (A7/W35)
+heizleistung_max_m7;7.25;kW;Maximale Heizleistung bei −7 °C
+heizleistung_max_2;8.03;kW;Maximale Heizleistung bei 2 °C
+heizleistung_max_7;9.51;kW;Maximale Heizleistung bei 7 °C
+heizleistung_min_2;2.55;kW;Minimale Heizleistung bei 2 °C und kälter
+heizleistung_min_7;1.93;kW;Minimale Heizleistung bei 7 °C und wärmer
+cop_ww_m7;2.13;–;COP Warmwasser bei −7 °C (A-7/W55)
+cop_ww_2;2.52;–;COP Warmwasser bei 2 °C (A2/W55)
+cop_ww_7;2.82;–;COP Warmwasser bei 7 °C (A7/W55)
+ua_kw_k;0.27;kW/K;Wärmeverlustkoeffizient UA
+innere_gewinne_kw;0.435;kW;Innere Wärmegewinne
+speicherfaehigkeit_kwh_k;13.05;kWh/K;Wärmespeicherfähigkeit C
+sonnenflaeche_m2;4.077864;m²;Wirksame Sonnenfläche
+warmwasser_kwh_person;1.45;kWh;Warmwasserbedarf je Person und Tag
+speicherverlust_kwh_tag;1.69;kWh je Tag;Bereitschaftsverlust des Speichers
+wasserspeicher_kwh;2.18644;kWh;Nutzbare Wärme im Speicher
+personen;3.0;–;Personen im Haushalt (Zeile Wärme für Warmwasser je Tag)

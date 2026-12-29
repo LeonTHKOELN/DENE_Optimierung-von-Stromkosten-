@@ -17,6 +17,7 @@ from .geraete import DT_H, Geraet, Verschiebung, bester_start, laden_sofort, las
 from .optimierung import Fenster, optimiere
 from .pv import abregeln, erwartung_folgetag
 from .speicher import Fahrplan, Speicher, eigenverbrauch
+from .waermepumpe import Auftrag, Betrieb, Waermepumpe, Zustand, thermostat, vorhersage, waermewert_ct
 
 SLOTS_TAG = 96
 BEKANNT_AB_STUNDE = 13
@@ -37,6 +38,7 @@ class Uebertrag:
     """Was ein Tag dem nächsten übergibt, jeweils (wie geplant, optimiert)."""
     ladestand_kwh: tuple[float, float] = (0.0, 0.0)
     last_kw: tuple[np.ndarray, np.ndarray] | None = None    # Geräte vom Vortag, die nach Mitternacht noch laufen
+    waerme: tuple[Zustand, Zustand] = (Zustand(), Zustand())    # Raumtemperatur und Warmwasser, nur mit Wärmepumpe
 
 
 @dataclass
@@ -61,14 +63,23 @@ class TagesErgebnis:
     pv_plan_kw: np.ndarray | None = None               # Ertrag, mit dem geplant wurde: Folgetag ist eine Erwartung
     vortag_kw: tuple[np.ndarray, np.ndarray] | None = None   # Geräte vom Vortag (wie geplant, optimiert), nur verkettet
 
+    wp_ref: Betrieb | None = None                      # Thermostat, nur mit Wärmepumpe gesetzt
+    wp_opt: Betrieb | None = None
+    waermewert_ct: tuple[float, float] = (0.0, 0.0)    # Wert je °C Raumtemperatur und je kWh Warmwasser um 24 Uhr
+
+    def wp(self, optimiert: bool) -> Betrieb | None:
+        return self.wp_opt if optimiert else self.wp_ref
+
     def basis_kw(self, optimiert: bool) -> np.ndarray:
-        """Haushaltslast plus Geräte vom Vortag, die nach Mitternacht noch laufen."""
-        return self.grundlast_kw if self.vortag_kw is None else self.grundlast_kw + self.vortag_kw[optimiert]
+        """Haushaltslast plus Wärmepumpe plus Geräte vom Vortag, die nach Mitternacht noch laufen."""
+        last = self.grundlast_kw if self.vortag_kw is None else self.grundlast_kw + self.vortag_kw[optimiert]
+        return last if self.wp(optimiert) is None else last + self.wp(optimiert).strom_kw
 
     def uebertrag(self, n_tag: int) -> Uebertrag:
         """Ladestand um 24 Uhr und Gerätelast nach Mitternacht für den nächsten Tag."""
-        return Uebertrag(tuple(float(self.speicher(o).ladestand_kwh[n_tag]) for o in (False, True)),
-                         tuple(sum(self.lastgang_kw(o).values(), np.zeros(len(self.preis_ct)))[n_tag:] for o in (False, True)))
+        stand = (0.0, 0.0) if self.speicher_ref is None else tuple(float(self.speicher(o).ladestand_kwh[n_tag]) for o in (False, True))
+        waerme = (Zustand(), Zustand()) if self.wp_ref is None else tuple(self.wp(o).zustand(n_tag) for o in (False, True))
+        return Uebertrag(stand, tuple(sum(self.lastgang_kw(o).values(), np.zeros(len(self.preis_ct)))[n_tag:] for o in (False, True)), waerme)
 
     def speicher(self, optimiert: bool) -> Fahrplan | None:
         return self.speicher_opt if optimiert else self.speicher_ref
@@ -106,7 +117,8 @@ def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet
                 eauto_pmin_kw: float = 0.0, steuve_grenze_kw: np.ndarray | None = None,
                 pv_kw: pd.Series | None = None, verguetung_ct: pd.Series | None = None,
                 speicher: Speicher | None = None, vortag: Uebertrag | None = None,
-                bewerten: bool = True, folgetag_bekannt: bool = False) -> TagesErgebnis:
+                bewerten: bool = True, folgetag_bekannt: bool = False,
+                waermepumpe: Waermepumpe | None = None) -> TagesErgebnis:
     """Analyse für einen Kalendertag mit echten Preisen von Tag D und D+1.
 
     Optimiert wird immer mit dem gemeinsamen MILP (``optimierung.py``). Ist die Leistungsgrenze
@@ -118,7 +130,8 @@ def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet
     Optimierung, damit beide denselben Netzeingriff erleben. Mit PV (``pv_kw``, ``verguetung_ct``) steigt der
     Deckel um den PV-Überschuss nach der Haushaltslast, weil nur der Netzbezug begrenzt ist.
 
-    ``vortag`` (nur mit Speicher) gibt den Ladestand um 0 Uhr und Gerätelast vom Vortag vor, siehe ``kette.py``.
+    ``vortag`` (mit Speicher oder Wärmepumpe) gibt Ladestand, Raumtemperatur, Warmwasser und Gerätelast vom Vortag vor,
+    siehe ``kette.py``. Mit ``waermepumpe`` ist die Referenz ein Thermostat (``waermepumpe.thermostat``).
     Die Planung kennt die PV-Leistung nur für ``tag``, für den Folgetag gilt ``pv.erwartung_folgetag``. Ohne Speicher
     wird der Folgetag mit dem tatsächlichen Ertrag abgerechnet. Mit Speicher zählt nur ``tag``, der Folgetag wird am
     nächsten Tag neu geplant. ``folgetag_bekannt=True`` rechnet zum Vergleich mit perfekter Vorhersage.
@@ -145,6 +158,14 @@ def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet
         pv_opt = pv_plan_opt = abregeln(pv, preis)
         if steuve_grenze_kw is not None:
             deckel_ref, deckel_opt = (steuve_grenze_kw + np.maximum(p - l, 0) for p, l in ((pv, last_ref), (pv_opt, last_opt)))
+    auftrag = wp_ref = None
+    if waermepumpe is not None:
+        waerme = vortag.waerme if vortag is not None else (Zustand(), Zustand())
+        u = vorhersage(tag, idx[i0:i2])
+        wp_ref = thermostat(u, waermepumpe.soll, waerme[0], deckel_ref)
+        auftrag = Auftrag(waermepumpe, u, waerme[1], i2 - i0 if np.isfinite(preis).all() else i1 - i0, i1 - i0)
+        if deckel_ref is not None:                      # Wallbox und Wärmepumpe teilen sich den Deckel
+            deckel_ref = np.maximum(deckel_ref - wp_ref.strom_kw, 0)
     versch, fenster, ref_eauto = [], [], None
     for g in geraete:
         s = zeit_zu_slot(idx, tag, g.standard_start) - i0
@@ -159,7 +180,11 @@ def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet
         versch.append(bester_start(preis, g, s, ende))
         fenster.append(Fenster(s, ende))
     erg = TagesErgebnis(idx[i0:i2], preis, last, versch, geraete, verfahren="MILP",
-                         ref_eauto_kw=ref_eauto, pv_plan_kw=pv, pv_kw=pv, pv_opt_kw=pv_opt, verguetung_ct=verg, vortag_kw=vortag_kw)
+                         ref_eauto_kw=ref_eauto, pv_plan_kw=pv, pv_kw=pv, pv_opt_kw=pv_opt, verguetung_ct=verg, vortag_kw=vortag_kw,
+                         wp_ref=wp_ref)
+    if auftrag is not None:                             # „optimiert“ gilt nur, falls die Optimierung scheitert
+        erg.wp_opt = thermostat(u, waermepumpe.soll, waerme[1], deckel_opt)
+        erg.waermewert_ct = waermewert_ct(u, waermepumpe.soll, preis, np.arange(i2 - i0) >= i1 - i0)
     if pv is not None and speicher is None:             # geplant mit der Erwartung, abgerechnet mit dem tatsächlichen Ertrag
         erg.pv_kw, erg.pv_opt_kw = pv_echt, abregeln(pv_echt, preis)
     # Der Speicher plant über beide Tage. Ohne Preise für den Folgetag bleibt es beim gewählten Tag.
@@ -168,22 +193,23 @@ def tag_konkret(preis_brutto: pd.Series, slp_kw: pd.Series, geraete: list[Geraet
         erg.speicher_ref, erg.speicher_opt = (              # „optimiert“ gilt nur, falls die Optimierung scheitert
             eigenverbrauch(speicher, erg.basis_kw(o) + sum(erg.lastgang_kw(o).values()),
                            pv if pv is not None else np.zeros(len(last)), n_plan, start[o]) for o in (False, True))
-    if not geraete and speicher is None:
+    if not geraete and speicher is None and waermepumpe is None:
         return erg
     opt = optimiere(preis, geraete, fenster, last_opt, grenze_kw, eauto_flexibel,
                     eauto_pmin_kw=eauto_pmin_kw, steuve_grenze_kw=deckel_opt,
                     pv_kw=pv if speicher else pv_plan_opt, verguetung_ct=verg, speicher=speicher, n_plan=n_plan,
-                    mitternacht=i1 - i0 if bewerten else None, start_kwh=start[1])
+                    mitternacht=i1 - i0 if bewerten else None, start_kwh=start[1], waermepumpe=auftrag)
     erg.status = opt.status
     if opt.status != "Optimal" and grenze_kw is not None:
         opt = optimiere(preis, geraete, fenster, last_opt, None, eauto_flexibel,
                         eauto_pmin_kw=eauto_pmin_kw, steuve_grenze_kw=deckel_opt,
                         pv_kw=pv if speicher else pv_plan_opt, verguetung_ct=verg, speicher=speicher, n_plan=n_plan,
-                    mitternacht=i1 - i0 if bewerten else None, start_kwh=start[1])   # Rückfall ohne Grenze
+                    mitternacht=i1 - i0 if bewerten else None, start_kwh=start[1], waermepumpe=auftrag)   # Rückfall ohne Grenze
         erg.status = "Grenze unerfüllbar"
     if opt.status == "Optimal":
         erg.opt_last_kw = opt.last_kw
         erg.speicher_opt = opt.speicher
+        erg.wp_opt = opt.waermepumpe
         if speicher is not None and pv is not None:
             erg.pv_opt_kw = opt.pv_kw
         erg.speicherwert_ct, erg.lastwert_ct = opt.speicherwert_ct, opt.lastwert_ct

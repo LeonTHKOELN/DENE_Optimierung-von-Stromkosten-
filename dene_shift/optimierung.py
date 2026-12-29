@@ -54,6 +54,10 @@ Verkettung (``start_kwh``): Statt E[Ende] = E[Anfang] ist E[Anfang] fest vorgege
 E[Ende] ist frei. Jede übrige kWh zählt in der Zielfunktion mit dem mittleren Strompreis beider Tage mal eta, also so viel,
 wie sie später im Mittel an Netzbezug spart. Siehe ``kette.py``.
 
+Mit Wärmepumpe (``waermepumpe.py``) kommen Raumtemperatur und Warmwasserspeicher als Zustände dazu. Ihr Strom ist eine
+weitere Last in derselben Bilanz. PV und Speicher können ihn also decken, und die § 14a-Dimmung gilt für sie mit.
+Ganzzahlig ist ihr Betrieb nur am gewählten Tag. Der Folgetag wird vereinfacht geplant, weil er am nächsten Tag neu geplant wird.
+
 Der § 14a-Deckel begrenzt den NETZBEZUG der SteuVE. Der selbst gedeckte Anteil (PV-Überschuss nach der
 Haushaltslast) wird in ``auswertung.py`` auf den Deckel aufgeschlagen.
 
@@ -69,8 +73,10 @@ import pulp
 
 from .geraete import DT_H, Geraet
 from .speicher import Fahrplan, Speicher
+from .waermepumpe import ANSCHLUSS_KW, Auftrag, Betrieb, variablen
+from .waermepumpe import NAME as WAERMEPUMPE
 
-STEUVE = {"E-Auto"}     # § 14a gilt für Wallbox, Wärmepumpe, Klima, Speicher (> 4,2 kW), nicht für Haushaltsgeräte
+STEUVE = {"E-Auto", WAERMEPUMPE}     # § 14a gilt für Wallbox, Wärmepumpe, Klima, Speicher (> 4,2 kW), nicht für Haushaltsgeräte
 
 
 @dataclass
@@ -89,6 +95,7 @@ class OptErgebnis:
     speicherwert_ct: tuple[float, float] = (0.0, 0.0)   # Wert je kWh im Speicher um 0 Uhr und um 24 Uhr
     lastwert_ct: np.ndarray | None = None               # Kosten einer zusätzlichen kWh Last je Viertelstunde
     pv_kw: np.ndarray | None = None                     # genutzte PV-Leistung, nur mit Speicher
+    waermepumpe: Betrieb | None = None
 
 
 def _netzbilanz(m: pulp.LpProblem, preis: np.ndarray, last_ausdruck: dict[str, list], geraete: list[Geraet],
@@ -98,7 +105,7 @@ def _netzbilanz(m: pulp.LpProblem, preis: np.ndarray, last_ausdruck: dict[str, l
                 netzladen: np.ndarray | None = None) -> dict[int, pulp.LpVariable]:
     """Zielfunktion und Energiebilanz am Hausanschluss mit PV-Anlage. Siehe Moduldocstring."""
     kosten, pv_wahl = [], {}
-    pmax_geraete = sum(g.hoechstleistung_kw for g in geraete)
+    pmax_geraete = sum(g.hoechstleistung_kw for g in geraete) + (ANSCHLUSS_KW if WAERMEPUMPE in last_ausdruck else 0)
     for t in range(len(preis)):
         l_sp, d_sp, x_sp = speicher[t] if speicher else (0, 0, None)
         bezug = pulp.LpVariable(f"b_{t}", 0, grenze_kw)
@@ -179,7 +186,8 @@ def optimiere(preis_ct: np.ndarray, geraete: list[Geraet], fenster: list[Fenster
               eauto_pmin_kw: float = 0.0, steuve_grenze_kw: np.ndarray | None = None,
               pv_kw: np.ndarray | None = None, verguetung_ct: np.ndarray | None = None,
               speicher: Speicher | None = None, n_plan: int = 96,
-              mitternacht: int | None = None, start_kwh: float | None = None) -> OptErgebnis:
+              mitternacht: int | None = None, start_kwh: float | None = None,
+              waermepumpe: Auftrag | None = None) -> OptErgebnis:
     """Löst das MILP für alle Geräte und den Speicher gemeinsam. Siehe Moduldocstring."""
     if speicher is not None and pv_kw is None:                          # Speicher ohne PV: gleiche Bilanz mit PV = 0
         pv_kw, verguetung_ct = np.zeros(len(preis_ct)), np.zeros(len(preis_ct))
@@ -225,6 +233,9 @@ def optimiere(preis_ct: np.ndarray, geraete: list[Geraet], fenster: list[Fenster
                     last[s + k].append(pk * var)
         last_ausdruck[g.name] = [pulp.lpSum(x) if x else 0 for x in last]
 
+    if waermepumpe is not None:
+        last_ausdruck[WAERMEPUMPE], strafe, wp_lesen = variablen(m, waermepumpe)
+
     if pv_kw is not None:
         preis_pv = np.where(np.isfinite(preis_ct), preis, 1e3)
         if speicher is not None:
@@ -242,6 +253,8 @@ def optimiere(preis_ct: np.ndarray, geraete: list[Geraet], fenster: list[Fenster
     else:
         m += pulp.lpSum(preis[t] * DT_H * pulp.lpSum(l[t] for l in last_ausdruck.values())
                         for t in range(n))
+    if waermepumpe is not None:
+        m.setObjective(m.objective + strafe)
 
     if grenze_kw is not None and pv_kw is None:
         basis = np.zeros(n) if grundlast_kw is None else np.asarray(grundlast_kw, dtype=float)
@@ -262,9 +275,16 @@ def optimiere(preis_ct: np.ndarray, geraete: list[Geraet], fenster: list[Fenster
     optionen = dict(timeLimit=zeitlimit_s) if pv_kw is None else dict(timeLimit=min(zeitlimit_s, 5), gapAbs=0.01)
     if speicher is not None:            # Vorverarbeitung von CBC liefert mit Speicher vereinzelt ungültige Fahrpläne (26.05.2026)
         optionen["options"] = ["preprocess off"]
-    m.solve(pulp.PULP_CBC_CMD(msg=False, **optionen))
+    if waermepumpe is not None:         # 5 ct Abstand zum Optimum genügen, sonst dauert ein Tag bis zu einer Minute
+        optionen |= dict(timeLimit=min(zeitlimit_s, 5), gapAbs=5)
+        # Mit Vorverarbeitung halb so lange. Ungültige Fahrpläne werden erkannt und ohne sie neu gerechnet.
+        m.solve(pulp.PULP_CBC_CMD(msg=False, **{k: v for k, v in optionen.items() if k != "options"}))
+    if waermepumpe is None or pulp.LpStatus[m.status] != "Optimal" or not m.valid(1e-4):
+        m.solve(pulp.PULP_CBC_CMD(msg=False, **(optionen | dict(options=["preprocess off"]) if waermepumpe is not None else optionen)))
     status = pulp.LpStatus[m.status]
     last_kw, kosten = {}, {}
+    betrieb = wp_lesen() if waermepumpe is not None and status == "Optimal" else None
+    last_ausdruck.pop(WAERMEPUMPE, None)                # eigener Fahrplan statt Gerät
     for name, ausdruck in last_ausdruck.items():
         werte = np.array([pulp.value(a) if not isinstance(a, (int, float)) else a for a in ausdruck],
                          dtype=float)
@@ -283,4 +303,4 @@ def optimiere(preis_ct: np.ndarray, geraete: list[Geraet], fenster: list[Fenster
     wert_ct, lastwert = (0.0, 0.0), None
     if speicher is not None and status == "Optimal" and mitternacht is not None and (mitternacht < n_plan or start_kwh is not None):
         wert_ct, lastwert = _speicherwert(m, n, mitternacht, zeitlimit_s, restwert)
-    return OptErgebnis(status, last_kw, kosten, plan, wert_ct, lastwert, pv_genutzt)
+    return OptErgebnis(status, last_kw, kosten, plan, wert_ct, lastwert, pv_genutzt, betrieb)
