@@ -33,7 +33,7 @@ views:
             grid_options: {columns: 6}
           - type: tile
             entity: input_boolean.dene_modul3
-            name: Variables Netzentgelt
+            name: Netzentgelt § 14a
             color: blue
             tap_action: {action: toggle}
             icon_tap_action: {action: toggle}
@@ -51,24 +51,23 @@ views:
             entity: input_boolean.dene_eauto_an
             state: "on"
         cards:
+          - type: heading
+            heading: E-Auto
+            heading_style: title
+            icon: mdi:car-electric
           - type: markdown
             content: |
               {% set v = (state_attr('sensor.dene_optimierung', 'verbraucher') or []) | selectattr('name', 'eq', 'E-Auto') | list | first %}
               {% macro eur(x) %}{{ '%.2f' | format(x) | replace('.', ',') }} €{% endmacro %}
-              ## 🚗 E-Auto
-              {% if v and v.zeit is defined %}
-              {% if v.jetzt %}**Jetzt starten** kostet {{ eur(v.jetzt_eur) }}. Warten bis {{ v.fertig_bis }} bringt nichts.
-              {% else %}Jetzt: {{ eur(v.jetzt_eur) }}
-
-              **Beste Zeit: {{ v.zeit }}** für {{ eur(v.beste_eur) }}
-
-              Du sparst {{ eur(v.ersparnis_eur) }}
-              {% endif %}{% endif %}
-              {% if v %}
-
-              Verbrauch: {{ v.kwh | string | replace('.', ',') }} kWh{% if v.solar_kwh is defined and is_state('input_boolean.dene_pv', 'on') %}, davon {{ v.solar_kwh | string | replace('.', ',') }} kWh Solarstrom{% endif %}
+              {% if v and v.zeit is defined %}{% if v.jetzt %}
+              ## Jetzt starten
+              **{{ eur(v.jetzt_eur) }}**, warten bis {{ v.fertig_bis }} bringt nichts
+              {% else %}
+              ## Beste Zeit: {{ v.zeit }}
+              **{{ eur(v.beste_eur) }}** statt {{ eur(v.jetzt_eur) }} jetzt, du sparst **{{ eur(v.ersparnis_eur) }}**
               {% endif %}
-
+              {{ v.kwh | string | replace('.', ',') }} kWh{% if v.solar_kwh %}, davon {{ v.solar_kwh | string | replace('.', ',') }} kWh Solarstrom{% endif %}
+              {% endif %}
               {% if v and v.hinweis %}_{{ v.hinweis }}_{% endif %}
           - type: tile
             entity: input_boolean.dene_eauto_schalten
@@ -76,14 +75,17 @@ views:
             color: green
             tap_action: {action: toggle}
             icon_tap_action: {action: toggle}
-            grid_options: {columns: 6}
+            grid_options: {columns: full}
           - type: tile
             entity: binary_sensor.dene_eauto
             name: Virtuelles Gerät
             color: green
             state_content: [status]
-            tap_action: {action: more-info}
-            grid_options: {columns: 6}
+            grid_options: {columns: full}
+            visibility:
+              - condition: state
+                entity: input_boolean.dene_eauto_schalten
+                state: "on"
           - type: entities
             entities:
               - input_select.dene_eauto_tag
@@ -95,24 +97,23 @@ views:
             entity: input_boolean.dene_waschtrockner_an
             state: "on"
         cards:
+          - type: heading
+            heading: Waschtrockner
+            heading_style: title
+            icon: mdi:washing-machine
           - type: markdown
             content: |
               {% set v = (state_attr('sensor.dene_optimierung', 'verbraucher') or []) | selectattr('name', 'eq', 'Waschtrockner') | list | first %}
               {% macro eur(x) %}{{ '%.2f' | format(x) | replace('.', ',') }} €{% endmacro %}
-              ## 🧺 Waschtrockner
-              {% if v and v.zeit is defined %}
-              {% if v.jetzt %}**Jetzt starten** kostet {{ eur(v.jetzt_eur) }}. Warten bis {{ v.fertig_bis }} bringt nichts.
-              {% else %}Jetzt: {{ eur(v.jetzt_eur) }}
-
-              **Beste Zeit: {{ v.zeit }}** für {{ eur(v.beste_eur) }}
-
-              Du sparst {{ eur(v.ersparnis_eur) }}
-              {% endif %}{% endif %}
-              {% if v %}
-
-              Verbrauch: {{ v.kwh | string | replace('.', ',') }} kWh{% if v.solar_kwh is defined and is_state('input_boolean.dene_pv', 'on') %}, davon {{ v.solar_kwh | string | replace('.', ',') }} kWh Solarstrom{% endif %}
+              {% if v and v.zeit is defined %}{% if v.jetzt %}
+              ## Jetzt starten
+              **{{ eur(v.jetzt_eur) }}**, warten bis {{ v.fertig_bis }} bringt nichts
+              {% else %}
+              ## Beste Zeit: {{ v.zeit }}
+              **{{ eur(v.beste_eur) }}** statt {{ eur(v.jetzt_eur) }} jetzt, du sparst **{{ eur(v.ersparnis_eur) }}**
               {% endif %}
-
+              {{ v.kwh | string | replace('.', ',') }} kWh{% if v.solar_kwh %}, davon {{ v.solar_kwh | string | replace('.', ',') }} kWh Solarstrom{% endif %}
+              {% endif %}
               {% if v and v.hinweis %}_{{ v.hinweis }}_{% endif %}
           - type: tile
             entity: input_boolean.dene_waschtrockner_schalten
@@ -120,14 +121,17 @@ views:
             color: green
             tap_action: {action: toggle}
             icon_tap_action: {action: toggle}
-            grid_options: {columns: 6}
+            grid_options: {columns: full}
           - type: tile
             entity: binary_sensor.dene_waschtrockner
             name: Virtuelles Gerät
             color: green
             state_content: [status]
-            tap_action: {action: more-info}
-            grid_options: {columns: 6}
+            grid_options: {columns: full}
+            visibility:
+              - condition: state
+                entity: input_boolean.dene_waschtrockner_schalten
+                state: "on"
           - type: entities
             entities:
               - input_select.dene_waschtrockner_tag
@@ -138,24 +142,23 @@ views:
             entity: input_boolean.dene_spuelmaschine_an
             state: "on"
         cards:
+          - type: heading
+            heading: Spülmaschine
+            heading_style: title
+            icon: mdi:dishwasher
           - type: markdown
             content: |
               {% set v = (state_attr('sensor.dene_optimierung', 'verbraucher') or []) | selectattr('name', 'eq', 'Spülmaschine') | list | first %}
               {% macro eur(x) %}{{ '%.2f' | format(x) | replace('.', ',') }} €{% endmacro %}
-              ## 🍽️ Spülmaschine
-              {% if v and v.zeit is defined %}
-              {% if v.jetzt %}**Jetzt starten** kostet {{ eur(v.jetzt_eur) }}. Warten bis {{ v.fertig_bis }} bringt nichts.
-              {% else %}Jetzt: {{ eur(v.jetzt_eur) }}
-
-              **Beste Zeit: {{ v.zeit }}** für {{ eur(v.beste_eur) }}
-
-              Du sparst {{ eur(v.ersparnis_eur) }}
-              {% endif %}{% endif %}
-              {% if v %}
-
-              Verbrauch: {{ v.kwh | string | replace('.', ',') }} kWh{% if v.solar_kwh is defined and is_state('input_boolean.dene_pv', 'on') %}, davon {{ v.solar_kwh | string | replace('.', ',') }} kWh Solarstrom{% endif %}
+              {% if v and v.zeit is defined %}{% if v.jetzt %}
+              ## Jetzt starten
+              **{{ eur(v.jetzt_eur) }}**, warten bis {{ v.fertig_bis }} bringt nichts
+              {% else %}
+              ## Beste Zeit: {{ v.zeit }}
+              **{{ eur(v.beste_eur) }}** statt {{ eur(v.jetzt_eur) }} jetzt, du sparst **{{ eur(v.ersparnis_eur) }}**
               {% endif %}
-
+              {{ v.kwh | string | replace('.', ',') }} kWh{% if v.solar_kwh %}, davon {{ v.solar_kwh | string | replace('.', ',') }} kWh Solarstrom{% endif %}
+              {% endif %}
               {% if v and v.hinweis %}_{{ v.hinweis }}_{% endif %}
           - type: tile
             entity: input_boolean.dene_spuelmaschine_schalten
@@ -163,14 +166,17 @@ views:
             color: green
             tap_action: {action: toggle}
             icon_tap_action: {action: toggle}
-            grid_options: {columns: 6}
+            grid_options: {columns: full}
           - type: tile
             entity: binary_sensor.dene_spuelmaschine
             name: Virtuelles Gerät
             color: green
             state_content: [status]
-            tap_action: {action: more-info}
-            grid_options: {columns: 6}
+            grid_options: {columns: full}
+            visibility:
+              - condition: state
+                entity: input_boolean.dene_spuelmaschine_schalten
+                state: "on"
           - type: entities
             entities:
               - input_select.dene_spuelmaschine_tag
@@ -178,35 +184,40 @@ views:
       - type: grid
         column_span: 3
         cards:
+          - type: heading
+            heading: Strompreis und beste Zeiten
+            heading_style: title
           - type: custom:apexcharts-card
             grid_options: {columns: full}
-            header: {show: true, show_states: false, title: "Strompreis (ct/kWh) und beste Zeiten"}
+            header: {show: false}
             graph_span: 36h
             span: {start: hour}
             now: {show: true, label: jetzt}
-            yaxis: [{min: "~0", decimals: 0}]
+            yaxis: [{min: "~0", max: "~40", decimals: 0, apex_config: {tickAmount: 4, title: {text: "ct/kWh"}}}]
             apex_config:
               chart: {height: 280px}
+              xaxis:
+                labels: {datetimeFormatter: {day: "dd.MM.", hour: "HH:mm"}}
               tooltip:
                 y:
                   formatter: |
                     EVAL:function (v) { return v === null || v === undefined ? "–" : v.toFixed(1).replace(".", ",") + " ct/kWh"; }
-            all_series_config: {show: {legend_value: false}}
+            all_series_config: {extend_to: false, show: {legend_value: false}}
             series:
               - entity: sensor.dene_optimierung
                 name: Strompreis
                 curve: stepline
                 stroke_width: 2
-                color: "#555555"
+                color: "#546e7a"
                 data_generator: |
                   const a = entity.attributes; return a.zeit ? a.zeit.map((t, i) => [t * 1000, a.preis[i]]) : [];
               - entity: sensor.dene_optimierung
                 name: E-Auto
                 type: area
                 curve: stepline
-                stroke_width: 4
-                opacity: 0.35
-                color: "#c00000"
+                stroke_width: 3
+                opacity: 0.4
+                color: "#c62828"
                 data_generator: |
                   const a = entity.attributes; const v = (a.verbraucher || []).find(x => x.name === "E-Auto");
                   return v && v.start ? a.zeit.map((t, i) => [t * 1000, t >= v.start && t < v.ende ? a.preis[i] : null]) : [];
@@ -214,9 +225,9 @@ views:
                 name: Waschtrockner
                 type: area
                 curve: stepline
-                stroke_width: 4
-                opacity: 0.35
-                color: "#9b1a7b"
+                stroke_width: 3
+                opacity: 0.4
+                color: "#8e24aa"
                 data_generator: |
                   const a = entity.attributes; const v = (a.verbraucher || []).find(x => x.name === "Waschtrockner");
                   return v && v.start ? a.zeit.map((t, i) => [t * 1000, t >= v.start && t < v.ende ? a.preis[i] : null]) : [];
@@ -224,34 +235,40 @@ views:
                 name: Spülmaschine
                 type: area
                 curve: stepline
-                stroke_width: 4
-                opacity: 0.35
-                color: "#ea5a00"
+                stroke_width: 3
+                opacity: 0.4
+                color: "#ef6c00"
                 data_generator: |
                   const a = entity.attributes; const v = (a.verbraucher || []).find(x => x.name === "Spülmaschine");
                   return v && v.start ? a.zeit.map((t, i) => [t * 1000, t >= v.start && t < v.ende ? a.preis[i] : null]) : [];
           - type: markdown
+            text_only: true
             grid_options: {columns: full}
             content: |
               {% set s = 'sensor.dene_optimierung' %}
-              {% if states(s) == 'OK' %}Netzentgelt {{ 'variabel (§ 14a Modul 3)' if is_state('input_boolean.dene_modul3', 'on') else 'fest' }}. Preis jetzt: **{{ state_attr(s, 'preis_jetzt') | string | replace('.', ',') }} ct/kWh**. Preise bekannt bis {{ state_attr(s, 'bekannt_bis') }}, neue kommen täglich gegen 13 Uhr. Stand {{ state_attr(s, 'berechnet') }} Uhr.
-              {% else %}{{ states(s) }}{% endif %} {{ state_attr(s, 'hinweis') or '' }}
+              {% if states(s) == 'OK' %}Preis jetzt **{{ state_attr(s, 'preis_jetzt') | string | replace('.', ',') }} ct/kWh**, bekannt bis {{ state_attr(s, 'bekannt_bis') }}. Neue Preise kommen täglich gegen 13 Uhr. Stand {{ state_attr(s, 'berechnet') }} Uhr.
+              {% else %}**{{ states(s) }}**{% endif %} {{ state_attr(s, 'hinweis') or '' }}
+          - type: heading
+            heading: Sonne und PV-Ertrag
+            heading_style: title
           - type: custom:apexcharts-card
             grid_options: {columns: full}
-            header: {show: true, show_states: false, title: "Sonneneinstrahlung und PV-Ertrag (Vorhersage)"}
+            header: {show: false}
             graph_span: 36h
             span: {start: hour}
             now: {show: true, label: jetzt}
             yaxis:
-              - {id: sonne, min: 0, max: "~200", decimals: 0, apex_config: {title: {text: "W/m²"}}}
-              - {id: ertrag, min: 0, max: "~1", decimals: 1, opposite: true, apex_config: {title: {text: "kW"}}}
+              - {id: sonne, min: 0, max: "~200", decimals: 0, apex_config: {tickAmount: 4, title: {text: "W/m²"}}}
+              - {id: ertrag, min: 0, max: "~1.2", decimals: 1, opposite: true, apex_config: {tickAmount: 4, title: {text: "kW"}}}
             apex_config:
-              chart: {height: 280px}
+              chart: {height: 240px}
+              xaxis:
+                labels: {datetimeFormatter: {day: "dd.MM.", hour: "HH:mm"}}
               tooltip:
                 y:
                   formatter: |
                     EVAL:function (v, o) { return v === null || v === undefined ? "–" : o.seriesIndex === 0 ? v.toFixed(0) + " W/m²" : v.toFixed(2).replace(".", ",") + " kW"; }
-            all_series_config: {show: {legend_value: false}}
+            all_series_config: {extend_to: false, show: {legend_value: false}}
             series:
               - entity: sensor.dene_optimierung
                 name: Einstrahlung auf die Module
@@ -260,7 +277,7 @@ views:
                 curve: smooth
                 stroke_width: 1
                 opacity: 0.3
-                color: "#f5a623"
+                color: "#f9a825"
                 data_generator: |
                   const s = entity.attributes.sonne; return s ? s.zeit.map((t, i) => [t * 1000, s.w_m2[i]]) : [];
               - entity: sensor.dene_optimierung
@@ -272,7 +289,8 @@ views:
                 data_generator: |
                   const s = entity.attributes.sonne; return s ? s.zeit.map((t, i) => [t * 1000, s.kw[i]]) : [];
           - type: markdown
+            text_only: true
             grid_options: {columns: full}
             content: |
               {% set s = state_attr('sensor.dene_optimierung', 'sonne') %}
-              {% if s %}PV-Ertrag der 7,2-kWp-Anlage: heute **{{ s.ertrag_kwh.heute | string | replace('.', ',') }} kWh**, morgen **{{ s.ertrag_kwh.morgen | string | replace('.', ',') }} kWh** (ganzer Tag, laut Vorhersage von Open-Meteo/DWD).{% else %}Keine Wettervorhersage verfügbar.{% endif %}
+              {% if s %}Ertrag der 7,2-kWp-Anlage: heute **{{ s.ertrag_kwh.heute | string | replace('.', ',') }} kWh**, morgen **{{ s.ertrag_kwh.morgen | string | replace('.', ',') }} kWh**. Vorhersage: Open-Meteo/DWD.{% else %}Keine Wettervorhersage verfügbar.{% endif %}
