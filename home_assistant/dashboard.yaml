@@ -65,6 +65,20 @@ views:
               Du sparst {{ eur(v.ersparnis_eur) }}
               {% endif %}{% endif %}
               {% if v and v.hinweis %}_{{ v.hinweis }}_{% endif %}
+          - type: tile
+            entity: input_boolean.dene_eauto_schalten
+            name: Verschiebung aktivieren
+            color: green
+            tap_action: {action: toggle}
+            icon_tap_action: {action: toggle}
+            grid_options: {columns: 6}
+          - type: tile
+            entity: binary_sensor.dene_eauto
+            name: Virtuelles Gerät
+            color: green
+            state_content: [status]
+            tap_action: {action: more-info}
+            grid_options: {columns: 6}
           - type: entities
             entities:
               - input_datetime.dene_eauto_fertig
@@ -89,6 +103,20 @@ views:
               Du sparst {{ eur(v.ersparnis_eur) }}
               {% endif %}{% endif %}
               {% if v and v.hinweis %}_{{ v.hinweis }}_{% endif %}
+          - type: tile
+            entity: input_boolean.dene_waschtrockner_schalten
+            name: Verschiebung aktivieren
+            color: green
+            tap_action: {action: toggle}
+            icon_tap_action: {action: toggle}
+            grid_options: {columns: 6}
+          - type: tile
+            entity: binary_sensor.dene_waschtrockner
+            name: Virtuelles Gerät
+            color: green
+            state_content: [status]
+            tap_action: {action: more-info}
+            grid_options: {columns: 6}
           - type: entities
             entities:
               - input_datetime.dene_waschtrockner_fertig
@@ -112,6 +140,20 @@ views:
               Du sparst {{ eur(v.ersparnis_eur) }}
               {% endif %}{% endif %}
               {% if v and v.hinweis %}_{{ v.hinweis }}_{% endif %}
+          - type: tile
+            entity: input_boolean.dene_spuelmaschine_schalten
+            name: Verschiebung aktivieren
+            color: green
+            tap_action: {action: toggle}
+            icon_tap_action: {action: toggle}
+            grid_options: {columns: 6}
+          - type: tile
+            entity: binary_sensor.dene_spuelmaschine
+            name: Virtuelles Gerät
+            color: green
+            state_content: [status]
+            tap_action: {action: more-info}
+            grid_options: {columns: 6}
           - type: entities
             entities:
               - input_datetime.dene_spuelmaschine_fertig

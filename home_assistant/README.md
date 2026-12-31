@@ -11,6 +11,10 @@ Wetter kommen live per API, Tarif, PV-Anlage, Haushaltslast und Geräteprofile a
 | `packages/dene.yaml` | Einstellungen, Sensor `sensor.dene_optimierung`, Automation |
 | `dashboard.yaml` | Dashboard „DENE Optimierung“ (braucht die apexcharts-card) |
 
+**Verschiebung aktivieren:** Der Schalter hält die gerade angezeigte beste Zeit fest. Das virtuelle Gerät
+(`binary_sensor.dene_eauto`, `…_waschtrockner`, `…_spuelmaschine`) wartet, läuft in dieser Zeit und meldet danach „Fertig“.
+Echte Geräte werden nicht geschaltet. Zum Neuplanen den Schalter aus- und wieder einschalten.
+
 ## Einrichtung
 
 Im Add-on „Terminal & SSH“:

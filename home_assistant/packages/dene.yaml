@@ -19,6 +19,31 @@ input_datetime:
     has_date: false
     has_time: true
     initial: "07:00"
+  # Festgehaltene Zeiten der aktivierten Verschiebungen (setzt die Automation, bleiben beim Neustart erhalten)
+  dene_eauto_start:
+    name: E-Auto Start
+    has_date: true
+    has_time: true
+  dene_eauto_ende:
+    name: E-Auto Ende
+    has_date: true
+    has_time: true
+  dene_waschtrockner_start:
+    name: Waschtrockner Start
+    has_date: true
+    has_time: true
+  dene_waschtrockner_ende:
+    name: Waschtrockner Ende
+    has_date: true
+    has_time: true
+  dene_spuelmaschine_start:
+    name: Spülmaschine Start
+    has_date: true
+    has_time: true
+  dene_spuelmaschine_ende:
+    name: Spülmaschine Ende
+    has_date: true
+    has_time: true
 
 input_number:
   dene_km:
@@ -52,6 +77,73 @@ input_boolean:
     name: PV-Anlage mitrechnen
     icon: mdi:solar-power
     initial: true
+  # Verschiebung aktivieren: ohne Startwert, damit der Schalter einen Neustart übersteht
+  dene_eauto_schalten:
+    name: E-Auto Verschiebung aktivieren
+    icon: mdi:clock-check-outline
+  dene_waschtrockner_schalten:
+    name: Waschtrockner Verschiebung aktivieren
+    icon: mdi:clock-check-outline
+  dene_spuelmaschine_schalten:
+    name: Spülmaschine Verschiebung aktivieren
+    icon: mdi:clock-check-outline
+
+# Virtuelle Geräte: „an“, solange das Gerät zur festgehaltenen Zeit laufen würde. Es wird nichts Echtes geschaltet.
+template:
+  - binary_sensor:
+      - name: DENE eauto
+        unique_id: dene_eauto_virtuell
+        icon: mdi:car-electric
+        state: >-
+          {{ is_state('input_boolean.dene_eauto_schalten', 'on')
+             and (state_attr('input_datetime.dene_eauto_start', 'timestamp') or 0) <= now().timestamp()
+             < (state_attr('input_datetime.dene_eauto_ende', 'timestamp') or 0) }}
+        attributes:
+          status: >-
+            {% set tage = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'] %}
+            {% set a = state_attr('input_datetime.dene_eauto_start', 'timestamp') or 0 %}
+            {% set z = state_attr('input_datetime.dene_eauto_ende', 'timestamp') or 0 %}
+            {% if is_state('input_boolean.dene_eauto_schalten', 'on') %}
+            {% if now().timestamp() < a %}Wartet, startet {{ tage[(a | timestamp_local | as_datetime).weekday()] }} {{ (a | timestamp_local | as_datetime).strftime('%H:%M') }}
+            {% elif now().timestamp() < z %}Läuft bis {{ (z | timestamp_local | as_datetime).strftime('%H:%M') }}
+            {% else %}Fertig seit {{ (z | timestamp_local | as_datetime).strftime('%H:%M') }}{% endif %}
+            {% else %}Nicht aktiv{% endif %}
+  - binary_sensor:
+      - name: DENE waschtrockner
+        unique_id: dene_waschtrockner_virtuell
+        icon: mdi:washing-machine
+        state: >-
+          {{ is_state('input_boolean.dene_waschtrockner_schalten', 'on')
+             and (state_attr('input_datetime.dene_waschtrockner_start', 'timestamp') or 0) <= now().timestamp()
+             < (state_attr('input_datetime.dene_waschtrockner_ende', 'timestamp') or 0) }}
+        attributes:
+          status: >-
+            {% set tage = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'] %}
+            {% set a = state_attr('input_datetime.dene_waschtrockner_start', 'timestamp') or 0 %}
+            {% set z = state_attr('input_datetime.dene_waschtrockner_ende', 'timestamp') or 0 %}
+            {% if is_state('input_boolean.dene_waschtrockner_schalten', 'on') %}
+            {% if now().timestamp() < a %}Wartet, startet {{ tage[(a | timestamp_local | as_datetime).weekday()] }} {{ (a | timestamp_local | as_datetime).strftime('%H:%M') }}
+            {% elif now().timestamp() < z %}Läuft bis {{ (z | timestamp_local | as_datetime).strftime('%H:%M') }}
+            {% else %}Fertig seit {{ (z | timestamp_local | as_datetime).strftime('%H:%M') }}{% endif %}
+            {% else %}Nicht aktiv{% endif %}
+  - binary_sensor:
+      - name: DENE spuelmaschine
+        unique_id: dene_spuelmaschine_virtuell
+        icon: mdi:dishwasher
+        state: >-
+          {{ is_state('input_boolean.dene_spuelmaschine_schalten', 'on')
+             and (state_attr('input_datetime.dene_spuelmaschine_start', 'timestamp') or 0) <= now().timestamp()
+             < (state_attr('input_datetime.dene_spuelmaschine_ende', 'timestamp') or 0) }}
+        attributes:
+          status: >-
+            {% set tage = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'] %}
+            {% set a = state_attr('input_datetime.dene_spuelmaschine_start', 'timestamp') or 0 %}
+            {% set z = state_attr('input_datetime.dene_spuelmaschine_ende', 'timestamp') or 0 %}
+            {% if is_state('input_boolean.dene_spuelmaschine_schalten', 'on') %}
+            {% if now().timestamp() < a %}Wartet, startet {{ tage[(a | timestamp_local | as_datetime).weekday()] }} {{ (a | timestamp_local | as_datetime).strftime('%H:%M') }}
+            {% elif now().timestamp() < z %}Läuft bis {{ (z | timestamp_local | as_datetime).strftime('%H:%M') }}
+            {% else %}Fertig seit {{ (z | timestamp_local | as_datetime).strftime('%H:%M') }}{% endif %}
+            {% else %}Nicht aktiv{% endif %}
 
 command_line:
   - sensor:
@@ -96,3 +188,44 @@ automation:
       - action: homeassistant.update_entity
         target:
           entity_id: sensor.dene_optimierung
+  - id: dene_verschiebung_aktivieren
+    alias: DENE Verschiebung aktivieren
+    description: Hält beim Einschalten die beste Zeit fest. Ohne bekannte Zeit geht der Schalter wieder aus.
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id:
+          - input_boolean.dene_eauto_schalten
+          - input_boolean.dene_waschtrockner_schalten
+          - input_boolean.dene_spuelmaschine_schalten
+        from: "off"
+        to: "on"
+    actions:
+      - variables:
+          geraet: "{{ trigger.entity_id.split('.')[1] | replace('dene_', '') | replace('_schalten', '') }}"
+          name: "{{ {'eauto': 'E-Auto', 'waschtrockner': 'Waschtrockner', 'spuelmaschine': 'Spülmaschine'}[geraet] }}"
+          plan: "{{ (state_attr('sensor.dene_optimierung', 'verbraucher') or []) | selectattr('name', 'eq', name) | selectattr('start', 'defined') | list | first | default({}) }}"
+      - if: "{{ plan.start is defined and plan.ende > now().timestamp() }}"
+        then:
+          - action: input_datetime.set_datetime
+            target: {entity_id: "input_datetime.dene_{{ geraet }}_start"}
+            data: {timestamp: "{{ plan.start }}"}
+          - action: input_datetime.set_datetime
+            target: {entity_id: "input_datetime.dene_{{ geraet }}_ende"}
+            data: {timestamp: "{{ plan.ende }}"}
+        else:
+          - action: input_boolean.turn_off
+            target: {entity_id: "{{ trigger.entity_id }}"}
+  - id: dene_verbraucher_abgewaehlt
+    alias: DENE Verschiebung beenden, wenn der Verbraucher abgewählt wird
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id:
+          - input_boolean.dene_eauto_an
+          - input_boolean.dene_waschtrockner_an
+          - input_boolean.dene_spuelmaschine_an
+        to: "off"
+    actions:
+      - action: input_boolean.turn_off
+        target: {entity_id: "{{ trigger.entity_id | replace('_an', '_schalten') }}"}
