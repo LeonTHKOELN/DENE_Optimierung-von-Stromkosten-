@@ -14,7 +14,7 @@ Wäre der Start in der Sonne teurer als sofort, entscheidet der Preis.
 Vereinfachungen
     - Jeder Verbraucher wird für sich betrachtet und läuft ohne Pause. Zwei Verbraucher können denselben PV-Überschuss einplanen.
     - Ohne Batteriespeicher (den rechnet ``speicher.py``) und ohne Wärmepumpe (nur in der Streamlit-App).
-    - Haushaltslast: gemessenes Profil SFH28 eines passenden Tages oder Standardlastprofil H25, keine Vorhersage.
+    - Haushaltslast: BDEW-Standardlastprofil H25 für Monat und Tagestyp, keine Vorhersage.
     - Tarif 2026, Netzentgelt variabel (§ 14a Modul 3) oder fest, ohne Grundpreis und Modul-1-Rabatt, ab 01.01.2027 mit gesenkter Stromsteuer. Netzentgelte und Umlagen 2027 fehlen noch.
 """
 from __future__ import annotations
@@ -58,8 +58,7 @@ def zeitraum(a: int, z: int) -> str:
     return f"{TAGE[lokal(a).weekday()]} {lokal(a):%H:%M}–{lokal(z):%H:%M}"
 
 
-def vergleiche(g: dict, km: float, fertig: dict[str, tuple[int, time]], modul3: bool = True, mit_pv: bool = True,
-              haushalt: str = "SFH28") -> dict:
+def vergleiche(g: dict, km: float, fertig: dict[str, tuple[int, time]], modul3: bool = True, mit_pv: bool = True) -> dict:
     """Vergleich mit den vorbereiteten Daten ``g`` aus ``modell.grundlage``.
 
     ``fertig``: je Verbraucher (0 = heute oder 1 = morgen, Uhrzeit).
@@ -67,7 +66,7 @@ def vergleiche(g: dict, km: float, fertig: dict[str, tuple[int, time]], modul3: 
     ts, preis = g["zeit"], g["preis"]["on" if modul3 else "off"]
     pv_an = mit_pv and g["pv"] is not None
     faktor = 1 - sum(g["anteil"].get(name, 0) for name in fertig)       # Haushalt ohne die einzeln gerechneten Geräte
-    ueberschuss = [max(p - x * faktor, 0.0) for p, x in zip(g["pv"], g["last"][haushalt])] if pv_an else [0.0] * len(ts)
+    ueberschuss = [max(p - x * faktor, 0.0) for p, x in zip(g["pv"], g["last"])] if pv_an else [0.0] * len(ts)
     ende_bekannt, liste = ts[-1] + VH, []
     for name, (tage, uhrzeit) in fertig.items():
         profil = eauto_profil(km, **g["eauto"]) if name == "E-Auto" else g["profile"][name]

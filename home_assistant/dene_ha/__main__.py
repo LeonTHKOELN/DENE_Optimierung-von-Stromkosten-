@@ -16,22 +16,22 @@ from pathlib import Path
 from . import live
 from .plan import lokal, vergleiche
 
-VERSION = 2                                     # bei neuem Inhalt von grundlage.json erhöhen
+VERSION = 3                                     # bei neuem Inhalt von grundlage.json erhöhen
 ORDNER = Path(__file__).resolve().parents[2] / "daten" / "cache" / "home_assistant"
 STANDARD = {"km": "31", "pv": "on", "modul3": "on", "eauto": "07:00", "waschtrockner": "20:00", "spuelmaschine": "07:00",
-            "haushalt": "SFH28", "speicher": "off", "speicher_kwh": "10", "netzladen": "off", "eauto_tag": "Morgen", "waschtrockner_tag": "Morgen", "spuelmaschine_tag": "Morgen", "aus": ""}
+            "speicher": "off", "speicher_kwh": "10", "netzladen": "off", "eauto_tag": "Morgen", "waschtrockner_tag": "Morgen", "spuelmaschine_tag": "Morgen", "aus": ""}
 NAMEN = {"eauto": "E-Auto", "waschtrockner": "Waschtrockner", "spuelmaschine": "Spülmaschine"}
 
 
-def einstellungen(argumente: list[str]) -> tuple[float, bool, dict[str, tuple[int, time]], bool, str]:
-    """(km, mit PV, fertig bis je Verbraucher, variables Netzentgelt, Lastprofil). Fehlende Werte (Home Assistant startet noch) ersetzt der Standard."""
+def einstellungen(argumente: list[str]) -> tuple[float, bool, dict[str, tuple[int, time]], bool]:
+    """(km, mit PV, fertig bis je Verbraucher, variables Netzentgelt). Fehlende Werte (Home Assistant startet noch) ersetzt der Standard."""
     w = dict(STANDARD)
     for a in argumente:
         name, _, wert = a.partition("=")
         if name in w and wert not in ("", "unknown", "unavailable"):
             w[name] = wert
     return float(w["km"]), w["pv"] == "on", {
-        name: (int(w[f"{k}_tag"] == "Morgen"), time.fromisoformat(w[k])) for k, name in NAMEN.items() if k not in w["aus"].split(",")}, w["modul3"] == "on", w["haushalt"]
+        name: (int(w[f"{k}_tag"] == "Morgen"), time.fromisoformat(w[k])) for k, name in NAMEN.items() if k not in w["aus"].split(",")}, w["modul3"] == "on"
 
 
 def speicher_einstellungen(argumente: list[str]) -> tuple[bool, float, bool]:
@@ -68,20 +68,20 @@ def _grundlage(start: int, jetzt: float, ordner: Path) -> dict | None:
 
 
 def ausgabe(argumente: list[str], jetzt: float, ordner: Path = ORDNER) -> dict:
-    km, mit_pv, fertig, modul3, haushalt = einstellungen(argumente)
+    km, mit_pv, fertig, modul3 = einstellungen(argumente)
     g = _grundlage(int(jetzt // live.VH) * live.VH, jetzt, ordner)
     if g is None:
         return {"stand": "Keine Börsenpreise", "hinweis": "Energy-Charts liefert gerade keinen Preis für jetzt."}
     hinweis = ""
     if g["pv"] is None:
         hinweis = "Wettervorhersage nicht verfügbar" + (", gerechnet ohne PV." if mit_pv else ".")
-    erg, speicher = vergleiche(g, km, fertig, modul3, mit_pv, haushalt), None
+    erg, speicher = vergleiche(g, km, fertig, modul3, mit_pv), None
     an, kwh, netzladen = speicher_einstellungen(argumente)
     if an:
         try:
             from .speicher import mit_speicher  # erst hier: lädt pandas und den Löser
             erg["verbraucher"], speicher = mit_speicher(
-                g, erg["verbraucher"], ordner, sorted(argumente), kwh, km=km, modul3=modul3, mit_pv=mit_pv, haushalt=haushalt, netzladen=netzladen)
+                g, erg["verbraucher"], ordner, sorted(argumente), kwh, km=km, modul3=modul3, mit_pv=mit_pv, netzladen=netzladen)
         except Exception as fehler:             # dann wenigstens die Zeiten ohne Speicher zeigen
             hinweis = f"{hinweis} Speicher nicht gerechnet: {type(fehler).__name__}: {fehler}"[:400].strip()
     return {"stand": "OK", "hinweis": hinweis, "berechnet": f"{lokal(jetzt):%H:%M}", "sonne": g["sonne"], "lastprofil": g["lastprofil"],

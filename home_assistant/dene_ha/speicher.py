@@ -30,7 +30,7 @@ def _highs(msg=False, timeLimit=None, gapAbs=None, **_):
     return pulp.HiGHS(msg=False, timeLimit=30, gapAbs=gapAbs or 0.01)
 
 
-def plane(g: dict, verbraucher: list[dict], km: float, modul3: bool, mit_pv: bool, haushalt: str,
+def plane(g: dict, verbraucher: list[dict], km: float, modul3: bool, mit_pv: bool,
           kwh: float, netzladen: bool, start_kwh: float) -> tuple[list[dict], dict]:
     """(Verbraucher mit neuen Zeiten, Ergebnis des Speichers). ``verbraucher`` kommt aus ``plan.vergleiche``."""
     ts, n = g["zeit"], len(g["zeit"])
@@ -38,7 +38,7 @@ def plane(g: dict, verbraucher: list[dict], km: float, modul3: bool, mit_pv: boo
     pv = np.array(g["pv"]) if mit_pv and g["pv"] is not None else np.zeros(n)
     verguetung = np.array(g["verguetung"])
     faktor = 1 - sum(g["anteil"].get(v["name"], 0) for v in verbraucher)
-    grund = np.array(g["last"][haushalt][:n]) * faktor
+    grund = np.array(g["last"][:n]) * faktor
     aktiv = [v for v in verbraucher if "start" in v]
     geraete = [Geraet(v["name"], tuple(eauto_profil(km, **g["eauto"]) if v["name"] == "E-Auto" else g["profile"][v["name"]]), 1)
                for v in aktiv]

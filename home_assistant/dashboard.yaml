@@ -375,7 +375,7 @@ views:
               {% set s = state_attr('sensor.dene_optimierung', 'sonne') %}
               {% if s %}Ertrag der 7,2-kWp-Anlage: heute **{{ s.ertrag_kwh.heute | string | replace('.', ',') }} kWh**, morgen **{{ s.ertrag_kwh.morgen | string | replace('.', ',') }} kWh**. Vorhersage: Open-Meteo/DWD.{% else %}Keine Wettervorhersage verfügbar.{% endif %}
           - type: heading
-            heading: Lastprofil Haushalt
+            heading: Standardlastprofil Haushalt
             heading_style: title
           - type: custom:apexcharts-card
             grid_options: {columns: full}
@@ -383,7 +383,7 @@ views:
             graph_span: 36h
             span: {start: hour}
             now: {show: true, label: jetzt}
-            yaxis: [{min: 0, max: "~1", decimals: 1, apex_config: {tickAmount: 4, title: {text: "kW"}}}]
+            yaxis: [{min: 0, max: "~1", decimals: 2, apex_config: {tickAmount: 4, title: {text: "kW"}}}]
             apex_config:
               chart: {height: 240px}
               xaxis:
@@ -395,25 +395,16 @@ views:
             all_series_config: {extend_to: false, curve: stepline, show: {legend_value: false}}
             series:
               - entity: sensor.dene_optimierung
-                name: Gemessener Haushalt SFH28
-                type: area
-                stroke_width: 1
-                opacity: 0.25
-                color: "#546e7a"
-                data_generator: |
-                  const l = entity.attributes.lastprofil; return l ? l.zeit.map((t, i) => [t * 1000, l.SFH28[i]]) : [];
-              - entity: sensor.dene_optimierung
                 name: Standardlastprofil H25
-                stroke_width: 3
+                type: area
+                stroke_width: 2
+                opacity: 0.2
                 color: "#1565c0"
                 data_generator: |
-                  const l = entity.attributes.lastprofil; return l ? l.zeit.map((t, i) => [t * 1000, l.H25[i]]) : [];
+                  const l = entity.attributes.lastprofil; return l ? l.zeit.map((t, i) => [t * 1000, l.kw[i]]) : [];
           - type: markdown
             text_only: true
             grid_options: {columns: full}
             content: |
               {% set l = state_attr('sensor.dene_optimierung', 'lastprofil') %}
-              {% if l %}Morgen: SFH28 **{{ l.morgen_kwh.SFH28 | string | replace('.', ',') }} kWh**, H25 **{{ l.morgen_kwh.H25 | string | replace('.', ',') }} kWh**. Ganzer Haushalt ohne E-Auto. H25 ist auf den Jahresverbrauch von SFH28 skaliert (3.099 kWh).{% endif %}
-          - type: entities
-            entities:
-              - input_select.dene_haushalt
+              {% if l %}BDEW-Profil H25 für den jeweiligen Monat, morgen **{{ l.morgen_kwh | string | replace('.', ',') }} kWh**. Ganzer Haushalt ohne E-Auto, skaliert auf 3.099 kWh im Jahr.{% endif %}

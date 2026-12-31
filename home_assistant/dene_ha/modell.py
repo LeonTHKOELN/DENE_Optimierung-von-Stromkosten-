@@ -5,7 +5,7 @@ Ergebnis liegt in ``grundlage.json``. Geänderte Einstellungen rechnet ``plan.py
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import timedelta
 
 import numpy as np
 import pandas as pd
@@ -18,33 +18,9 @@ from .live import VH, ZONE, tagesbeginn
 from .plan import lokal
 
 
-def vergleichstag(tag: date, jahr: int = haushalt.JAHR) -> date:
-    """Nächstgelegener Tag im Jahr des Lastprofils mit gleichem Wochentag bzw. gleichem Feiertagstyp."""
-    if tag.year == jahr:
-        return tag
-    ft, typ = slp.feiertage(jahr), slp.tagtyp(tag, slp.feiertage(tag.year))
-    besonders = typ != slp.tagtyp(tag, set()) or (tag.month == 12 and tag.day in (24, 31))
-    alle = [d.date() for d in pd.date_range(f"{jahr}-01-01", f"{jahr}-12-31")]
-    passend = [d for d in alle if slp.tagtyp(d, ft) == typ and (besonders or d.weekday() == tag.weekday())]
-    nr = tag.timetuple().tm_yday
-
-    def abstand(d: date) -> int:
-        a = abs(d.timetuple().tm_yday - nr)
-        return min(a, len(alle) - a)
-    return min(passend, key=abstand)
-
-
-def haushaltslast(ts: list[int]) -> np.ndarray:
-    """Haushaltslast SFH28 in kW je Viertelstunde."""
-    tabelle = {(z.date(), z.hour, z.minute): kw for z, kw in haushalt.lade_sfh28()["kw"].items()}
-    tage = {d: vergleichstag(d) for d in {lokal(t).date() for t in ts}}
-    zeiten = [(tage[z.date()], z.hour, z.minute) for z in map(lokal, ts)]
-    # Am Tag der Zeitumstellung im März fehlt 2 bis 3 Uhr im Profil: Wert der Stunde danach
-    return np.array([tabelle.get(z, tabelle.get((z[0], z[1] + 1, z[2]))) for z in zeiten], dtype=float)
-
-
 def standardprofil(ts: list[int]) -> np.ndarray:
-    """BDEW-Standardlastprofil H25 in kW je Viertelstunde, skaliert auf den Jahresverbrauch von SFH28."""
+    """BDEW-Standardlastprofil H25 in kW je Viertelstunde, passend zu Monat und Tagestyp (Werktag, Samstag,
+    Sonn- und Feiertag), skaliert auf den Jahresverbrauch aus der Streamlit-App (3.099 kWh)."""
     jahre = [slp.jahresprofil(j, haushalt.VERBRAUCH_KWH)["kw"] for j in sorted({lokal(t).year for t in ts})]
     return pd.concat(jahre).reindex(pd.to_datetime(ts, unit="s", utc=True).tz_convert(str(ZONE))).to_numpy()
 
@@ -79,7 +55,7 @@ def grundlage(ts: list[int], boerse_ct: list[float], gti: dict[int, float] | Non
         raise ValueError("Die Börsenpreise haben Lücken")
     pv_da = gti is not None and all(t in gti for t in ts)
     bis_morgen = list(range(ts[0], tagesbeginn(lokal(ts[0]).date() + timedelta(days=2)), VH))
-    last = {"SFH28": haushaltslast(bis_morgen).tolist(), "H25": standardprofil(bis_morgen).tolist()}
+    last = standardprofil(bis_morgen).tolist()
     morgen = [i for i, t in enumerate(bis_morgen) if lokal(t).date() > lokal(ts[0]).date()]
     return {
         "zeit": ts,
@@ -89,8 +65,8 @@ def grundlage(ts: list[int], boerse_ct: list[float], gti: dict[int, float] | Non
         "last": last,
         # Anteil der einzeln gerechneten Geräte am Haushaltsverbrauch, wird wie in der App herausgerechnet
         "anteil": {n: haushalt.geraete_kwh([n]) / haushalt.VERBRAUCH_KWH for n in ("Waschtrockner", "Spülmaschine")},
-        "lastprofil": {"zeit": bis_morgen, **{n: [round(x, 2) for x in w] for n, w in last.items()},
-                       "morgen_kwh": {n: round(sum(w[i] for i in morgen) * DT_H, 1) for n, w in last.items()}},
+        "lastprofil": {"zeit": bis_morgen, "kw": [round(x, 3) for x in last],
+                       "morgen_kwh": round(sum(last[i] for i in morgen) * DT_H, 1)},
         "sonne": sonne(gti, ts[0]) if gti else None,
         "profile": {n: list(geraete.STANDARD_GERAETE[n].profil_kw) for n in ("Waschtrockner", "Spülmaschine")},
         "eauto": {"kw": geraete.EAUTO_WALLBOX_KW, "kwh_100km": geraete.EAUTO_VERBRAUCH_KWH_100KM},

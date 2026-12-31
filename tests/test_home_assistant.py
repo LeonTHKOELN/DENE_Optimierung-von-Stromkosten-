@@ -101,11 +101,9 @@ def test_stoerung_nutzt_letzten_stand(monkeypatch, tmp_path):
         live.boersenpreis(date(2027, 1, 1), tmp_path)
 
 
-def test_stromsteuer_2027_und_vergleichstag():
+def test_stromsteuer_2027():
     alt, neu = (modell.strompreis([_unix(j, 1, 5, 12, 0)], [10.0])[0] for j in (2026, 2027))
     assert alt - neu == pytest.approx(1.95 * 1.19)
-    d = modell.vergleichstag(date(2027, 3, 10))
-    assert d.weekday() == 2 and abs((d - date(2026, 3, 10)).days) <= 3
 
 
 def test_verbraucher_abwaehlen(monkeypatch, tmp_path):
@@ -163,13 +161,16 @@ def test_pv_regel_wie_in_der_app(monkeypatch, tmp_path):
     assert not v["pv_reicht"] and plan.lokal(v["start"]).hour < 5 and v["pv_max_kw"] < v["bedarf_kw"]
 
 
-def test_lastprofile(monkeypatch, tmp_path):
+def test_standardlastprofil(monkeypatch, tmp_path):
+    """Heute gilt H25 für Dezember, ab Mitternacht für Januar (Neujahr = Feiertag)."""
     _quellen(monkeypatch, _unix(2027, 1, 1))                          # Preise nur bis heute 24 Uhr
     l = start.ausgabe([], JETZT, tmp_path)["lastprofil"]
-    assert l["zeit"][-1] == MORGEN_24 - 900 and len(l["SFH28"]) == len(l["H25"]) == len(l["zeit"])
-    h25 = modell.slp.jahresprofil(2027, modell.haushalt.VERBRAUCH_KWH)["kwh"].loc["2027-01-01"].sum()
-    assert l["morgen_kwh"]["H25"] == pytest.approx(h25, abs=0.06)
-    assert start.ausgabe(["haushalt=H25"], JETZT, tmp_path)["stand"] == "OK"
+    assert l["zeit"][-1] == MORGEN_24 - 900 and len(l["kw"]) == len(l["zeit"])
+    kw = dict(zip(l["zeit"], l["kw"]))
+    januar = modell.slp.jahresprofil(2027, modell.haushalt.VERBRAUCH_KWH)
+    mittag = januar.loc["2027-01-01 12:00:00+01:00"]
+    assert mittag["tagtyp"] == "FT" and kw[_unix(2027, 1, 1, 12)] == pytest.approx(mittag["kw"], abs=0.001)
+    assert l["morgen_kwh"] == pytest.approx(januar.loc["2027-01-01", "kwh"].sum(), abs=0.06)
 
 
 SPEICHER = ["speicher=on", "eauto=18:00", "spuelmaschine=18:00"]

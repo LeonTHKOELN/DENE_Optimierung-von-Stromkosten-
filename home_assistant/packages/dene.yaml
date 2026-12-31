@@ -46,11 +46,6 @@ input_datetime:
     has_time: true
 
 input_select:
-  dene_haushalt:
-    name: Haushaltslast für die Rechnung
-    icon: mdi:home-analytics
-    options: ["SFH28", "H25"]
-    initial: "SFH28"
   dene_eauto_tag:
     name: Fertig
     icon: mdi:calendar-end
@@ -215,7 +210,6 @@ command_line:
         km={{ states('input_number.dene_km') }}
         pv={{ states('input_boolean.dene_pv') }}
         modul3={{ states('input_boolean.dene_modul3') }}
-        haushalt={{ states('input_select.dene_haushalt') }}
         speicher={{ states('input_boolean.dene_speicher') }}
         speicher_kwh={{ states('input_number.dene_speicher_kwh') }}
         netzladen={{ states('input_boolean.dene_netzladen') }}
@@ -251,7 +245,6 @@ automation:
           - input_number.dene_km
           - input_boolean.dene_pv
           - input_boolean.dene_modul3
-          - input_select.dene_haushalt
           - input_boolean.dene_speicher
           - input_number.dene_speicher_kwh
           - input_boolean.dene_netzladen
