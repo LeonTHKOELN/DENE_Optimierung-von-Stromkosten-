@@ -48,7 +48,7 @@ def test_fertig_bis_wird_eingehalten(monkeypatch, tmp_path):
 
 
 def test_gleicher_preis_heisst_jetzt(monkeypatch, tmp_path):
-    monkeypatch.setattr(plan, "strompreis", lambda ts, b: pd.Series(30.0, index=ts).to_numpy())
+    monkeypatch.setattr(plan, "strompreis", lambda ts, *_: pd.Series(30.0, index=ts).to_numpy())
     _quellen(monkeypatch, MORGEN_24)
     assert all(v["jetzt"] and v["ersparnis_eur"] == 0 for v in start.ausgabe([], JETZT, tmp_path)["verbraucher"])
 
@@ -118,3 +118,12 @@ def test_sonne_und_ertrag(monkeypatch, tmp_path):
     s = start.ausgabe(["pv=off"], JETZT, tmp_path)["sonne"]          # Diagramm auch ohne PV in der Rechnung
     assert s["zeit"][0] == _unix(2026, 12, 31, 15, 45) and s["zeit"][-1] == MORGEN_24 - 900 and max(s["w_m2"]) == 500
     assert s["ertrag_kwh"] == {"heute": pytest.approx(7.2 * 0.5 * 0.84 * 4, abs=0.06), "morgen": pytest.approx(12.1, abs=0.06)}
+
+
+def test_schalter_variables_netzentgelt(monkeypatch, tmp_path):
+    _quellen(monkeypatch, MORGEN_24)                                  # Börsenpreis überall gleich
+    an, aus = (start.ausgabe([f"modul3={x}"], JETZT, tmp_path) for x in ("on", "off"))
+    unterschied = {plan.lokal(t).strftime("%H:%M"): a - b for t, a, b in zip(an["zeit"], an["preis"], aus["preis"])}
+    assert unterschied["12:00"] == 0
+    assert unterschied["18:00"] == pytest.approx((6.64 - 3.78) * 1.19, abs=0.011)      # Hochtarif
+    assert unterschied["02:00"] == pytest.approx((1.13 - 3.78) * 1.19, abs=0.011)      # Niedertarif

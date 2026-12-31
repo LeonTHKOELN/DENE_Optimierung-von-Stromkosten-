@@ -44,6 +44,10 @@ input_boolean:
     name: Spülmaschine
     icon: mdi:dishwasher
     initial: true
+  dene_modul3:
+    name: Variables Netzentgelt (§ 14a Modul 3)
+    icon: mdi:transmission-tower
+    initial: true
   dene_pv:
     name: PV-Anlage mitrechnen
     icon: mdi:solar-power
@@ -57,6 +61,7 @@ command_line:
         sh /config/dene_optimierung/home_assistant/start.sh
         km={{ states('input_number.dene_km') }}
         pv={{ states('input_boolean.dene_pv') }}
+        modul3={{ states('input_boolean.dene_modul3') }}
         eauto={{ states('input_datetime.dene_eauto_fertig') }}
         waschtrockner={{ states('input_datetime.dene_waschtrockner_fertig') }}
         spuelmaschine={{ states('input_datetime.dene_spuelmaschine_fertig') }}
@@ -82,6 +87,7 @@ automation:
           - input_datetime.dene_spuelmaschine_fertig
           - input_number.dene_km
           - input_boolean.dene_pv
+          - input_boolean.dene_modul3
           - input_boolean.dene_eauto_an
           - input_boolean.dene_waschtrockner_an
           - input_boolean.dene_spuelmaschine_an

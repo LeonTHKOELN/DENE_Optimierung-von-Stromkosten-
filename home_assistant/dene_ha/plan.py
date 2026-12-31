@@ -11,7 +11,7 @@ Vereinfachungen
     - Jeder Verbraucher wird für sich betrachtet und läuft ohne Pause. Zwei Verbraucher können denselben PV-Überschuss einplanen.
     - Ohne Batteriespeicher und Wärmepumpe. Beides rechnet die Streamlit-App.
     - Haushaltslast: gemessenes Profil SFH28 eines passenden Tages, keine Vorhersage.
-    - Tarif 2026 mit § 14a Modul 3, ab 01.01.2027 mit gesenkter Stromsteuer. Netzentgelte und Umlagen 2027 fehlen noch.
+    - Tarif 2026, Netzentgelt variabel (§ 14a Modul 3) oder fest, ohne Grundpreis und Modul-1-Rabatt, ab 01.01.2027 mit gesenkter Stromsteuer. Netzentgelte und Umlagen 2027 fehlen noch.
 """
 from __future__ import annotations
 
@@ -58,11 +58,11 @@ def haushaltslast(ts: list[int]) -> np.ndarray:
     return np.array([tabelle.get(z, tabelle.get((z[0], z[1] + 1, z[2]))) for z in zeiten], dtype=float)
 
 
-def strompreis(ts: list[int], boerse_ct: list[float]) -> np.ndarray:
-    """Endpreis in ct/kWh brutto mit § 14a Modul 3. Ab 2027 gilt die gesenkte Stromsteuer."""
+def strompreis(ts: list[int], boerse_ct: list[float], modul3: bool = True) -> np.ndarray:
+    """Endpreis in ct/kWh brutto, mit variablem Netzentgelt (§ 14a Modul 3) oder festem. Ab 2027 gilt die gesenkte Stromsteuer."""
     boerse = pd.Series(boerse_ct, index=pd.to_datetime(ts, unit="s", utc=True).tz_convert(str(ZONE)), dtype=float)
-    alt = endkundenpreis(boerse, Tarif(), True)["brutto"].to_numpy()
-    neu = endkundenpreis(boerse, Tarif(stromsteuer=STROMSTEUER_2027), True)["brutto"].to_numpy()
+    alt = endkundenpreis(boerse, Tarif(), modul3)["brutto"].to_numpy()
+    neu = endkundenpreis(boerse, Tarif(stromsteuer=STROMSTEUER_2027), modul3)["brutto"].to_numpy()
     return np.where(boerse.index.year == 2027, neu, alt)
 
 
@@ -111,11 +111,12 @@ def zeitraum(a: int, z: int) -> str:
     return f"{TAGE[lokal(a).weekday()]} {lokal(a):%H:%M}–{lokal(z):%H:%M}"
 
 
-def vergleiche(ts: list[int], boerse_ct: list[float], gti: list[float] | None, km: float, fertig: dict[str, time]) -> dict:
+def vergleiche(ts: list[int], boerse_ct: list[float], gti: list[float] | None, km: float, fertig: dict[str, time],
+              modul3: bool = True) -> dict:
     """Vergleich für die lückenlosen Viertelstunden ``ts``. ``gti=None`` rechnet ohne PV-Anlage."""
     if len(ts) != len(boerse_ct) or any(b - a != VH for a, b in zip(ts, ts[1:])):
         raise ValueError("Die Börsenpreise haben Lücken")
-    preis = strompreis(ts, boerse_ct)
+    preis = strompreis(ts, boerse_ct, modul3)
     verguetung = pv.einspeiseverguetung(pd.Series(boerse_ct, dtype=float)).to_numpy()
     sonne = np.zeros(len(ts)) if gti is None else ueberschuss(ts, gti)
     ende_bekannt, liste = ts[-1] + VH, []

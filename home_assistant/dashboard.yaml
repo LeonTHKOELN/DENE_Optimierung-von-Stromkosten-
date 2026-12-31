@@ -32,6 +32,13 @@ views:
             icon_tap_action: {action: toggle}
             grid_options: {columns: 6}
           - type: tile
+            entity: input_boolean.dene_modul3
+            name: Variables Netzentgelt
+            color: blue
+            tap_action: {action: toggle}
+            icon_tap_action: {action: toggle}
+            grid_options: {columns: 6}
+          - type: tile
             entity: input_boolean.dene_pv
             name: PV mitrechnen
             color: amber
@@ -167,7 +174,7 @@ views:
             grid_options: {columns: full}
             content: |
               {% set s = 'sensor.dene_optimierung' %}
-              {% if states(s) == 'OK' %}Preis jetzt: **{{ state_attr(s, 'preis_jetzt') | string | replace('.', ',') }} ct/kWh**. Preise bekannt bis {{ state_attr(s, 'bekannt_bis') }}, neue kommen täglich gegen 13 Uhr. Stand {{ state_attr(s, 'berechnet') }} Uhr.
+              {% if states(s) == 'OK' %}Netzentgelt {{ 'variabel (§ 14a Modul 3)' if is_state('input_boolean.dene_modul3', 'on') else 'fest' }}. Preis jetzt: **{{ state_attr(s, 'preis_jetzt') | string | replace('.', ',') }} ct/kWh**. Preise bekannt bis {{ state_attr(s, 'bekannt_bis') }}, neue kommen täglich gegen 13 Uhr. Stand {{ state_attr(s, 'berechnet') }} Uhr.
               {% else %}{{ states(s) }}{% endif %} {{ state_attr(s, 'hinweis') or '' }}
           - type: custom:apexcharts-card
             grid_options: {columns: full}
