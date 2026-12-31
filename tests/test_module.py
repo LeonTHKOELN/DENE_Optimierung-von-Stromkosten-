@@ -253,7 +253,7 @@ def _app_mit_geraeten():
 
 def test_app_startet_ohne_geraete():
     app = _app()
-    assert not app.exception and not app.error and len(app.metric) == 3
+    assert not app.exception and not app.error and len(app.metric) == 2
     assert not any(app.checkbox(key=f"a_{name}").value for name in STANDARD_GERAETE)
     app.toggle(key="pv_an").set_value(True).run()
     assert not app.exception and not app.error
@@ -284,7 +284,7 @@ def test_tageskosten_handrechnung():
 def test_app_tageskosten():
 
     def kosten(app):
-        assert not app.exception and len(app.metric) == 4
+        assert not app.exception and len(app.metric) == 3
         return [float(m.value.split()[0].replace(",", ".")) for m in app.metric]
 
     app = _app_mit_geraeten()
@@ -292,7 +292,7 @@ def test_app_tageskosten():
     assert app.number_input(key="f_Waschtrockner").value == 24
     assert kosten(app)[2] == pytest.approx(3.90 + aufschlag, abs=0.01)      # Waschtrockner läuft Mi 02:15 statt Di 11:45
     app.number_input(key="f_Waschtrockner").set_value(10.0).run()          # Kontrollwerte mit Fenster bis 18 Uhr
-    fest, geplant, optimiert, _ = kosten(app)                  # 10.02.2026 mit Modul 3
+    fest, geplant, optimiert = kosten(app)                  # 10.02.2026 mit Modul 3
     assert (fest, geplant, optimiert) == pytest.approx((5.93, 4.80 + aufschlag, 4.00 + aufschlag), abs=0.01)
     app.toggle(key="modul3").set_value(False).run()            # festes Netzentgelt
     assert kosten(app)[:3] == pytest.approx([5.93, 4.90 + aufschlag, 4.49 + aufschlag], abs=0.01)
@@ -405,8 +405,8 @@ def test_app_mit_pv():
     assert zahl(app.metric[2]) <= zahl(app.metric[1]) + 0.01 and zahl(app.metric[4]) <= zahl(app.metric[3]) + 0.01
     abend = zahl(app.metric[4])
     app.time_input(key="s_E-Auto").set_value(time(12, 0)).run()    # Auto steht ab mittags zu Hause
-    assert not app.exception and len(app.metric) == 10 and zahl(app.metric[4]) <= abend + 0.01
-    ertrag, eigen, verguetet, ohne = (zahl(m) for m in app.metric[6:])
+    assert not app.exception and len(app.metric) == 9 and zahl(app.metric[4]) <= abend + 0.01
+    ertrag, eigen, verguetet, ohne = (zahl(m) for m in app.metric[5:])
     ohne_pv = zahl(app.metric[0])                               # muss dem Festpreis bei ausgeschalteter PV entsprechen
     app.toggle(key="pv_an").set_value(False).run()
     assert app.metric[0].label == "Festpreis" and zahl(app.metric[0]) == ohne_pv
@@ -638,8 +638,8 @@ def test_speicher_hebt_solarstrom_fuer_den_folgetag_auf():
     app.date_input(key="tag").set_value(date(2026, 2, 10)).run()               # sonnig, die Tage davor waren trüb
     assert not app.exception
     kacheln = {m.label: float(m.value.split()[0].replace(",", ".")) for m in app.metric}
-    assert kacheln["Geladen aus PV"] > 4 and kacheln["Ladestand um 24 Uhr"] > 3
-    app.date_input(key="tag").set_value(date(2026, 12, 22)).run()              # ohne Preise für den Folgetag
+    assert kacheln["Geladen aus PV"] > 4 and "Ladestand um 24 Uhr" not in kacheln
+    app.date_input(key="tag").set_value(date(2026, 12, 22)).run(timeout=300)              # ohne Preise für den Folgetag
     assert not app.exception
 
 
@@ -772,6 +772,34 @@ def test_solarstrom_erst_verbrauchen_dann_speichern(netzladen):
                 assert laden[last > e.pv(o) + 1e-4].max(initial=0) < 1e-3 and bezug[laden > 1e-3].max(initial=0) < 1e-3
 
 
+def test_speicher_laedt_so_viel_wie_moeglich():
+    """2 h Sonne mit 6 kW, danach 1 kW Verbrauch. Auch ohne späteren Bedarf wird zuerst voll geladen, dann eingespeist."""
+    from dene_shift.optimierung import optimiere
+    from dene_shift.speicher import Speicher
+    pv, last = np.array([6.0] * 8 + [0.0] * 4), np.array([0.0] * 8 + [1.0] * 4)
+    for preis in (30.0, -5.0):                          # auch bei negativem Preis wird erst geladen, dann abgeregelt
+        o = optimiere(np.full(12, preis), [], [], last, None, pv_kw=pv, verguetung_ct=np.full(12, 7.7 if preis > 0 else 0.0),
+                      speicher=Speicher(4, 5, 1.0), n_plan=12, start_kwh=0.0)
+        assert o.speicher.laden_kw[:8] == pytest.approx([5, 5, 5, 1, 0, 0, 0, 0], abs=0.005)
+
+
+@pytest.mark.parametrize("netzladen", [False, True])
+@pytest.mark.parametrize("beginn", ["2026-02-10", "2026-04-24", "2026-06-20"])
+def test_speicher_immer_vollladen(beginn, netzladen):
+    """Eingespeist oder abgeregelt wird nur, wenn der Speicher mit voller Leistung lädt oder voll ist."""
+    from dene_shift.speicher import Speicher
+    sp = Speicher(netzladen=netzladen, min_kwh=1, max_kwh=9)
+    k = _kette(["Waschtrockner", "Spülmaschine", "E-Auto"], beginn, speicher=sp)
+    for t in pd.date_range(beginn, periods=4):
+        e = k.rechne_tag(t)
+        assert e.status == "Optimal"
+        for o in (False, True):
+            plan, last = e.speicher(o), e.basis_kw(o) + sum(e.lastgang_kw(o).values())
+            rest = e.pv_kw - np.minimum(last, e.pv_kw) - plan.laden_kw      # PV-Strom, der nicht im Haus bleibt
+            kann = np.minimum(sp.leistung_kw - plan.laden_kw, (sp.obergrenze_kwh - plan.ladestand_kwh[1:]) * 4)
+            assert np.minimum(rest, kann).max() < 1e-2
+
+
 def test_startregel_pv_vor_speicher():
     """Gerät startet im PV-Überschuss, auch wenn Speicherstrom billiger wäre. Reicht die Sonne nie, zählt nur der Preis."""
     from dene_shift.optimierung import Fenster, optimiere
@@ -836,8 +864,6 @@ def test_app_ladegrenzen():
     assert not app.exception and app.slider(key="ladegrenzen_10").value == (0.0, 10.0)
     app.slider(key="ladegrenzen_10").set_value((1.0, 9.0)).run()
     assert not app.exception and any("8,0 kWh nutzbar, 5,0 kW" in c.value for c in app.caption)
-    kacheln = {m.label: m for m in app.metric}
-    assert 1 <= float(kacheln["Ladestand um 24 Uhr"].value.split()[0].replace(",", ".")) <= 9
     app.number_input(key="speicher_kwh").set_value(5.0).run()              # kleinere Kapazität: Grenzen wieder voll
     assert not app.exception and app.slider(key="ladegrenzen_5").value == (0.0, 5.0)
 

@@ -7,6 +7,7 @@ gelten auf der Wechselstromseite, also so, wie sie der Zähler sieht.
 
 Festlegungen
     - Der Speicher lädt nur PV-Überschuss (wie Stute et al. 2024, S. 7). Laden aus dem Netz ist eine Option (``netzladen``).
+    - Solange PV-Überschuss da ist, lädt er immer so viel wie möglich, bis er voll ist (``optimierung.py``).
     - Der Speicher speist nie ins Netz ein, er versorgt nur das Haus (wie Stute et al. 2024, Fußnote 6).
     - Der Ladestand bleibt zwischen unterer und oberer Ladegrenze (``min_kwh``, ``max_kwh``), ohne Angabe zwischen 0 und
       der nutzbaren Kapazität. Die Leistung hängt weiter von der Kapazität ab.

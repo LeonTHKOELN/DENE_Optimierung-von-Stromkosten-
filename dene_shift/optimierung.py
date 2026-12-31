@@ -50,6 +50,13 @@ Regel „erst selbst verbrauchen, dann speichern“ (nur mit PV und Speicher): I
 Haushalt und Geräte, nur der Überschuss lädt den Speicher (b[t] ≤ M · x[t]). Außerdem darf ein Haushaltsgerät nur starten,
 wenn der PV-Überschuss für sein ganzes Programm reicht. Gibt es im Zeitfenster keine solche Startzeit, sind alle erlaubt.
 
+Regel „immer vollladen“: Solange PV-Überschuss da ist, lädt der Speicher so viel wie möglich. Eingespeist oder abgeregelt wird
+nur, was er nicht aufnehmen kann. Sonst würde das Modell nur so viel laden, wie es für den genau bekannten Verbrauch der
+nächsten Stunden braucht, und den Rest verkaufen. In Wirklichkeit ist dieser Verbrauch nicht bekannt.
+
+    e[t] ≤ PV[t] · (a[t] + c[t]),  l[t] ≥ P · a[t],  E[t+1] ≥ obere Ladegrenze · c[t]
+    a[t] ∈ {0, 1}: lädt mit voller Leistung,  c[t] ∈ {0, 1}: am Ende der Viertelstunde voll
+
 Verkettung (``start_kwh``): Statt E[Ende] = E[Anfang] ist E[Anfang] fest vorgegeben, nämlich der Ladestand vom Vortag.
 E[Ende] ist frei. Jede übrige kWh zählt in der Zielfunktion mit dem mittleren Strompreis beider Tage mal eta, also so viel,
 wie sie später im Mittel an Netzbezug spart. Siehe ``kette.py``.
@@ -76,6 +83,7 @@ from .speicher import Fahrplan, Speicher
 from .waermepumpe import ANSCHLUSS_KW, Auftrag, Betrieb, variablen
 from .waermepumpe import NAME as WAERMEPUMPE
 
+VOLL_TOLERANZ_KWH = 0.001      # genau „voll“ hält der Solver vereinzelt für unlösbar (02.07.2026 beim Festpreis)
 STEUVE = {"E-Auto", WAERMEPUMPE}     # § 14a gilt für Wallbox, Wärmepumpe, Klima, Speicher (> 4,2 kW), nicht für Haushaltsgeräte
 
 
@@ -102,9 +110,12 @@ def _netzbilanz(m: pulp.LpProblem, preis: np.ndarray, last_ausdruck: dict[str, l
                 grundlast_kw: np.ndarray, pv_kw: np.ndarray, verguetung_ct: np.ndarray,
                 grenze_kw: float | None, laden: dict[int, tuple],
                 speicher: list[tuple] | None = None, speicher_kw: float = 0.0,
-                netzladen: np.ndarray | None = None) -> dict[int, pulp.LpVariable]:
+                netzladen: np.ndarray | None = None, stand: list | None = None,
+                batterie: Speicher | None = None) -> dict[int, pulp.LpVariable]:
     """Zielfunktion und Energiebilanz am Hausanschluss mit PV-Anlage. Siehe Moduldocstring."""
     kosten, pv_wahl = [], {}
+    sicher_kwh, laufen, vorher = 0.0, set(), None       # nur für „immer vollladen“
+    leistung, energie = ({g.name: w(g) for g in geraete} for w in (lambda g: g.hoechstleistung_kw, lambda g: g.energie_kwh))
     pmax_geraete = sum(g.hoechstleistung_kw for g in geraete) + (ANSCHLUSS_KW if WAERMEPUMPE in last_ausdruck else 0)
     for t in range(len(preis)):
         l_sp, d_sp, x_sp = speicher[t] if speicher else (0, 0, None)
@@ -117,6 +128,30 @@ def _netzbilanz(m: pulp.LpProblem, preis: np.ndarray, last_ausdruck: dict[str, l
         m += last + l_sp - d_sp + float(grundlast_kw[t]) - pv == bezug - einspeisung, f"Bilanz_{t}"
         if x_sp is not None and pv_kw[t] > 0:
             m += einspeisung <= float(pv_kw[t]) * (1 - x_sp), f"Kein_Speicherstrom_ins_Netz_{t}"
+        if x_sp is not None and pv_kw[t] > grundlast_kw[t]:         # Regel „immer vollladen“, siehe Moduldocstring
+            voll, volle_leistung = pulp.LpVariable(f"c_{t}", cat="Binary"), 0
+            if pv_kw[t] - grundlast_kw[t] >= speicher_kw:           # sonst reicht der Überschuss nie für volle Leistung
+                volle_leistung = pulp.LpVariable(f"a_{t}", cat="Binary")
+                m += l_sp >= speicher_kw * volle_leistung, f"Volle_Ladeleistung_{t}"
+            m += stand[t + 1] >= (batterie.obergrenze_kwh - VOLL_TOLERANZ_KWH) * voll, f"Speicher_voll_{t}"
+            # Verschärfungen: ändern keine zulässige Lösung, verkürzen aber die Rechenzeit deutlich. Reicht der Überschuss auch
+            # für alle Geräte, die jetzt laufen könnten, kann der Speicher nicht entladen: Einmal voll, bleibt er voll.
+            ueber = float(pv_kw[t] - grundlast_kw[t])
+            moeglich = {name for name, l in last_ausdruck.items() if not isinstance(l[t], int)}
+            if ueber >= sum(leistung.get(name, ANSCHLUSS_KW) for name in moeglich):
+                if vorher is not None:
+                    m += voll >= vorher, f"Bleibt_voll_{t}"
+                # Mindestens geladen seit Beginn dieses Zeitraums, wenn alle Geräte ihren ganzen Strom gerade jetzt brauchen
+                sicher_kwh, laufen, vorher = sicher_kwh + DT_H * min(ueber, speicher_kw), laufen | moeglich, voll
+                rest = sicher_kwh - sum(energie.get(name, np.inf) for name in laufen)
+                if rest * batterie.eta > batterie.obergrenze_kwh - batterie.min_kwh + 0.05:
+                    voll.lowBound = 1
+            else:
+                sicher_kwh, laufen, vorher = 0.0, set(), None
+            nicht_genutzt = einspeisung + (float(pv_kw[t]) - pv if t in pv_wahl else 0)
+            m += nicht_genutzt <= float(pv_kw[t]) * (volle_leistung + voll), f"Erst_vollladen_{t}"
+        else:
+            sicher_kwh, laufen, vorher = 0.0, set(), None
         if x_sp is not None and not netzladen[t]:
             m += bezug <= float(grundlast_kw[t] + pmax_geraete) * x_sp, f"Kein_Netzladen_{t}"
         if pv_kw[t] > 0 and preis[t] <= verguetung_ct[t] + 1e-9:
@@ -132,6 +167,30 @@ def _netzbilanz(m: pulp.LpProblem, preis: np.ndarray, last_ausdruck: dict[str, l
         kosten.append(DT_H * (float(preis[t]) * bezug - float(verguetung_ct[t]) * einspeisung))
     m.setObjective(pulp.lpSum(kosten))
     return pv_wahl
+
+
+def _in_zwei_schritten(m: pulp.LpProblem, optionen: dict) -> None:
+    """Ersatzweg, wenn das ganze Problem keinen Fahrplan liefert (vereinzelt, z. B. 28.08.2026).
+
+    Zuerst wird ohne die Regel „immer vollladen“ geplant, wann Geräte, E-Auto und Wärmepumpe laufen. Mit diesen Laufzeiten wird dann
+    der Speicher mit der Regel geplant. Das Ergebnis hält alle Regeln ein, muss aber nicht das günstigste sein.
+    """
+    regeln = {name: m.constraints.pop(name) for name in list(m.constraints) if name.startswith("Erst_vollladen")}
+    fest = [v for v in m.variables() if v.name.startswith("c_") and v.lowBound == 1]
+    for var in fest:
+        var.lowBound = 0
+    m.solve(pulp.PULP_CBC_CMD(msg=False, **optionen))
+    m.constraints.update(regeln)
+    for var in fest:
+        var.lowBound = 1
+    if pulp.LpStatus[m.status] != "Optimal":
+        return
+    for var in m.variables():
+        if var.cat == pulp.LpInteger and var.name[:2] not in ("x_", "u_", "c_", "a_"):
+            var.lowBound = var.upBound = round(var.value())
+    m.solve(pulp.PULP_CBC_CMD(msg=False, **optionen))
+    if pulp.LpStatus[m.status] != "Optimal":
+        m.solve(pulp.PULP_CBC_CMD(msg=False, **(optionen | dict(options=[]))))
 
 
 def _starts_mit_pv(starts: list[int], profil_kw: np.ndarray, ueberschuss_kw: np.ndarray) -> list[int]:
@@ -245,7 +304,8 @@ def optimiere(preis_ct: np.ndarray, geraete: list[Geraet], fenster: list[Fenster
                 netzladen &= ~np.isfinite(steuve_grenze_kw)
         pv_wahl = _netzbilanz(m, preis_pv, last_ausdruck, geraete, grundlast_kw, pv_kw, verguetung_ct, grenze_kw, laden,
                     sp_schritte if speicher is not None else None, speicher.leistung_kw if speicher else 0.0,
-                              netzladen if speicher is not None else None)
+                              netzladen if speicher is not None else None, sp_stand if speicher is not None else None,
+                              speicher)
         if speicher is not None and start_kwh is not None:
             bekannt = np.asarray(preis_ct, dtype=float)[:n_plan]
             restwert = max(float(np.nanmean(bekannt)), 0.0) * speicher.eta
@@ -270,9 +330,9 @@ def optimiere(preis_ct: np.ndarray, geraete: list[Geraet], fenster: list[Fenster
             if len(summe):
                 m += summe <= float(steuve_grenze_kw[t]), f"Dimmung_{t}"
 
-    # Mit PV gibt es viele gleich gute Lösungen: 0,01 ct Abstand zum Optimum genügt. An wenigen Tagen im Jahr
+    # Mit PV gibt es viele gleich gute Lösungen: 0,01 ct Abstand zum Optimum genügt, mit Speicher 0,1 ct. An wenigen Tagen im Jahr
     # endet die Suche nach 5 s mit der besten gefundenen Lösung.
-    optionen = dict(timeLimit=zeitlimit_s) if pv_kw is None else dict(timeLimit=min(zeitlimit_s, 5), gapAbs=0.01)
+    optionen = dict(timeLimit=zeitlimit_s) if pv_kw is None else dict(timeLimit=min(zeitlimit_s, 5), gapAbs=0.01 if speicher is None else 0.1)
     if speicher is not None:            # Vorverarbeitung von CBC liefert mit Speicher vereinzelt ungültige Fahrpläne (26.05.2026)
         optionen["options"] = ["preprocess off"]
     if waermepumpe is not None:         # 5 ct Abstand zum Optimum genügen, sonst dauert ein Tag bis zu einer Minute
@@ -281,6 +341,9 @@ def optimiere(preis_ct: np.ndarray, geraete: list[Geraet], fenster: list[Fenster
         m.solve(pulp.PULP_CBC_CMD(msg=False, **{k: v for k, v in optionen.items() if k != "options"}))
     if waermepumpe is None or pulp.LpStatus[m.status] != "Optimal" or not m.valid(1e-4):
         m.solve(pulp.PULP_CBC_CMD(msg=False, **(optionen | dict(options=["preprocess off"]) if waermepumpe is not None else optionen)))
+    if speicher is not None and pulp.LpStatus[m.status] != "Optimal":
+        # Nach 5 s noch kein Fahrplan oder vom Solver zu Unrecht für unlösbar gehalten
+        _in_zwei_schritten(m, optionen | dict(timeLimit=min(zeitlimit_s, 5), options=["preprocess off"]))
     status = pulp.LpStatus[m.status]
     last_kw, kosten = {}, {}
     betrieb = wp_lesen() if waermepumpe is not None and status == "Optimal" else None

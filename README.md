@@ -27,9 +27,9 @@ Später genügen `source .venv/bin/activate` und die letzte Zeile. Tests: `pytho
   - „Preise anpassen“: Festpreis, Lieferantenaufschlag, Einspeisevergütung PV, Stromsteuer 2027
   - „Haushalt und Netzanschluss“: Haushaltslast (SFH28 oder H25), Hausanschluss, § 14a-Dimmung
 - **Ansicht „Ganzes Jahr“:** Ersparnis durch Stromtarif, Netzentgelt (Modul 3) und Lastverschiebung über alle Tage mit
-  Börsenpreisen, Kosten je Tarif, Ersparnis je Monat und je Gerät. Start über „Jahr berechnen“ (20 Sekunden, mit Speicher 2 bis 3 Minuten).
+  Börsenpreisen, Kosten je Tarif, Ersparnis je Monat und je Gerät. Start über „Jahr berechnen“ (20 Sekunden, mit Speicher 3 bis 5 Minuten).
 - **Ansicht „Einzelner Tag“:** Jeder Tag im Jahr 2026 ist wählbar. Darunter stehen:
-  - Tageskosten des ganzen Haushalts: Festpreis, dynamisch wie geplant, dynamisch optimiert, Ø Preis;
+  - Tageskosten des ganzen Haushalts: Festpreis, dynamisch wie geplant, dynamisch optimiert;
     mit PV-Anlage zusätzlich der Festpreis ohne PV und der Festpreis wie geplant. Verglichen wird geplant mit geplant und
     optimiert mit optimiert
   - Kosten je Verbraucher und Tarif als Balkendiagramm (eingeklappt)
@@ -106,6 +106,9 @@ Energiebilanz je Viertelstunde: **Haushalt + Geräte + Laden − PV − Entladen
   Überschuss lädt den Speicher. Haushaltsgeräte starten nur, wenn der PV-Überschuss für das ganze Programm reicht. Gibt es im Zeitfenster
   keine solche Zeit, zählt nur der Preis. Jedes Gerät wird einzeln geprüft. Für das flexible Laden des E-Autos gibt es keine Startzeit,
   dort gilt nur die Regel je Viertelstunde. Ohne Speicher gilt die Startregel nicht.
+- **Immer vollladen (Regel der Gruppe):** Solange PV-Überschuss da ist, lädt der Speicher so viel wie möglich, bis er voll ist. Eingespeist
+  oder abgeregelt wird nur, was er nicht aufnehmen kann. Vorher lud er nur so viel, wie er für den genau bekannten Verbrauch der nächsten Stunden
+  brauchte, und verkaufte den Rest. In Wirklichkeit ist dieser Verbrauch nicht bekannt. Beim Entladen kennt das Modell ihn weiterhin.
 - **Keine Einspeisung** aus dem Speicher, nie gleichzeitig laden und entladen.
 - **Verkettete Tage:** Am 01.01. steht der Speicher an der unteren Ladegrenze (Standard: leer). Er plant über Tag und Folgetag, übernommen wird nur der erste Tag. Sein Ladestand
   um 24 Uhr ist der feste Startwert des nächsten Tages. So nutzt er keinen Strom, der erst später geladen wird. Jeder Tarif hat eine
@@ -114,7 +117,7 @@ Energiebilanz je Viertelstunde: **Haushalt + Geräte + Laden − PV − Entladen
   Entladen. Das betrifft nur die Planung, nicht die Kosten.
 - **Geräte vom Vortag:** Läuft ein Gerät nach Mitternacht, zählt seine Last am nächsten Tag mit. Seine Kosten zählen zum Vortag.
 - **Tagesansicht:** Für den Startwert rechnet die App alle Tage ab dem 01.01. mit den gewählten Einstellungen. Die gewählten Geräte laufen
-  dabei jeden Tag. Das dauert bis zu etwa einer Minute, danach ist ein Tageswechsel schnell. Eine § 14a-Dimmung wirkt nur am gewählten Tag.
+  dabei jeden Tag. Das dauert bis zu etwa anderthalb Minuten, danach ist ein Tageswechsel schnell. Eine § 14a-Dimmung wirkt nur am gewählten Tag.
 - **Jahresansicht:** Es zählen die Kosten am Zähler. Was am letzten Tag im Speicher bleibt, wird nicht gutgeschrieben.
 - **Tageskosten:** Gezählt wird nur der gewählte Tag. Strom, der um 24 Uhr mehr im Speicher ist als um 0 Uhr, wird gutgeschrieben,
   sonst abgezogen. Wert je kWh = Schattenpreis der Optimierung, also so viel, wie eine zusätzliche kWh am Folgetag spart.
@@ -122,7 +125,8 @@ Energiebilanz je Viertelstunde: **Haushalt + Geräte + Laden − PV − Entladen
 - Fehlen Preise für den Folgetag (22.12.), plant er nur den gewählten Tag.
 - Mit Netzladen, aber ohne PV wirkt er nur beim dynamischen Tarif. Beim Festpreis hätte er nur Verluste.
 - Nicht enthalten: Anschaffung, Alterung, Selbstentladung, Standby-Verbrauch.
-- Mit PV oder Speicher endet die Suche nach 5 s mit der besten gefundenen Lösung. Das betrifft nur wenige Tage.
+- Mit PV oder Speicher endet die Suche nach 5 s mit der besten gefundenen Lösung. Das betrifft nur wenige Tage. Gibt es bis dahin keine
+  Lösung, plant das Modell erst die Geräte und danach den Speicher.
 - Werte in `daten/speicher_parameter.csv`. Sie kommen noch nicht automatisch aus dem Excel-Logbuch.
 
 ### Wärmepumpe
@@ -157,7 +161,8 @@ und den Warmwasserspeicher. Beide dienen als Wärmespeicher. Ihr Strom kommt zum
 - **Vereinfachungen:** ein Raum ohne Verzögerung der Fußbodenheizung (Verschieben wird eher überschätzt), COP nur von der Außentemperatur
   abhängig, kein Abtauen, keine Anlaufverluste (Verbrauch eher zu niedrig).
 
-Ergebnis der Jahresrechnung (355 Tage, dynamischer Tarif mit Modul 3, mit Fixkosten, Band 19 bis 22 °C):
+Ergebnis der Jahresrechnung (355 Tage, dynamischer Tarif mit Modul 3, mit Fixkosten, Band 19 bis 22 °C). Die beiden Zeilen mit Speicher
+sind noch ohne die Regel „immer vollladen“ gerechnet:
 
 | Ausstattung | wie geplant | davon durch kühlere Räume | durch Steuerung | optimiert |
 |---|---|---|---|---|

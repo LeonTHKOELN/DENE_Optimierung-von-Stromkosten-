@@ -50,7 +50,7 @@ def zeige(schluessel: tuple, preise: dict[bool, pd.Series], last_kw: pd.Series, 
                  + ("Jeder Tag beginnt mit dem Ladestand, mit dem der Speicher den Vortag beendet. " if speicher else "")
                  + ("Mit Wärmepumpe ist jeder Monat eine eigene Rechnung mit sieben Tagen Vorlauf. " if wp else "")
                  + "Sie nutzt alle Einstellungen links.")
-        st.caption("Dauer: rund 20 Sekunden, mit Batteriespeicher rund 2 bis 3 Minuten"
+        st.caption("Dauer: rund 20 Sekunden, mit Batteriespeicher rund 3 bis 5 Minuten"
                    + (", mit Wärmepumpe je nach Rechner und Auswahl rund 5 bis 20 Minuten" if wp else "") + ". Nach einer geänderten Einstellung ist eine neue "
                    "Rechnung nötig, nur Modul 3 lässt sich ohne neue Rechnung umschalten.")
         if not st.button("Jahr berechnen", type="primary", key="jahr_start"):

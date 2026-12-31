@@ -27,7 +27,7 @@ from dene_shift.kette import Kette, parallel, vorlauf_beginn
 from dene_shift.slp import jahresprofil
 from dene_shift.speicher import C_RATE, KAPAZITAET_KWH, WIRKUNGSGRAD_GESAMT, Speicher
 from dene_shift.tageskosten import (FIXKOSTEN, HAUSHALT, PV_EIGEN, PV_ERLOES, SPEICHER, fixkosten_ct, geraete_mit_pv,
-                                    kosten_dynamisch, kosten_festpreis, restwert_ct,
+                                    kosten_dynamisch, kosten_festpreis,
                                     speicher_aus_pv_kw, tagesenergie_kwh, waermeaenderung_ct)
 from dene_shift.tarif import STROMSTEUER_2027, Tarif, endkundenpreis
 from dene_shift.waermepumpe import ANSCHLUSS_KW, WETTER, Waermepumpe
@@ -322,7 +322,7 @@ ref, opt = sum(kosten_ref.values()), sum(kosten_opt.values())
 energie = tagesenergie_kwh(erg, tag)
 kwh_tag = sum(energie.values())
 # Nur mit Wärmepumpe hängt die Energiemenge vom Fahrplan ab
-kwh_opt, kwh_fest = (sum(tagesenergie_kwh(e, tag, True).values()) for e in (erg, erg_fest))
+kwh_fest = sum(tagesenergie_kwh(erg_fest, tag, True).values())
 fix_ct = fixkosten_ct(modul3)
 ANLAGEN = " + ".join(["PV"] * pv_an + ["Speicher"] * (speicher is not None))
 MIT = f" mit {ANLAGEN}" if ANLAGEN else ""
@@ -353,8 +353,6 @@ k_fest, k_opt = summe[FEST], summe[DYN]
 st.markdown(f"**Tageskosten des ganzen Haushalts** ({kwh_tag:.1f} kWh, davon {energie[HAUSHALT]:.1f} kWh "
             .replace(".", ",") + f"{'Restlast' if geraete else 'Haushaltslast'} {kurzname})")
 mit_ref = fest_planen and aktiv        # sonst hängen die Kosten beim Festpreis nicht vom Fahrplan ab
-schnitt = f"{k_opt / kwh_opt:.1f} ct/kWh".replace(".", ",")
-schnitt_fest = f"{k_fest / kwh_fest:.1f} ct/kWh".replace(".", ",")
 hilfe_fest = (f"{kwh_tag:.1f} kWh × {festpreis:.1f} ct/kWh".replace(".", ","))
 hilfe_pv = (", abzüglich PV-Eigenverbrauch" + (", Speicherstrom" if speicher else "") + " und Einspeiseerlös") if pv_an else ""
 
@@ -374,15 +372,11 @@ kacheln.append((FEST, ggue(FEST, OHNE_PV, f"ohne {ANLAGEN}") if pv_an else ggue(
 if aktiv:
     kacheln.append((DYN_REF, ggue(DYN_REF, FEST_REF if mit_ref else FEST, "Festpreis" + (" geplant" if mit_ref else "")), None))
 kacheln.append((DYN, ggue(DYN, FEST, "Festpreis" + (" optimiert" if mit_ref else MIT if pv_an else "")), None))
-hilfe_schnitt = ("Tageskosten geteilt durch Tagesverbrauch, inklusive Fixkosten"
-                 + (", PV-Eigenverbrauch und Einspeiseerlös" if pv_an else "") + (", Speicher" if speicher else ""))
-# Festpreis ebenfalls geplant: Festpreis in der ersten, dynamischer Tarif in der zweiten Zeile
-spalten = [*st.columns(3)[:3 if pv_an else 2], *st.columns(3)] if mit_ref else st.columns(len(kacheln) + 1)
+# Festpreis ebenfalls geplant: Festpreis in der ersten Zeile, dynamischer Tarif genau darunter
+spalten = [*st.columns(3)[:3 if pv_an else 2], *st.columns(3)[1 if pv_an else 0:]] if mit_ref else st.columns(max(len(kacheln), 3))
 for spalte, (name, delta, hilfe) in zip(spalten, kacheln):
     spalte.metric(name, euro(summe[name]), delta, help=hilfe, delta_arrow="off",
                   delta_color="off" if name == OHNE_PV else "inverse")
-spalten[-1].metric(f"Ø Preis dynamisch{MIT}" + (", optimiert" if aktiv else ""), schnitt,
-                   f"Festpreis{MIT if pv_an else ''} {schnitt_fest}", delta_color="off", delta_arrow="off", help=hilfe_schnitt)
 
 # Ein Balken je Tarif, zusammengesetzt aus Haushaltslast, Geräten und Fixkosten
 balken = go.Figure()
@@ -578,17 +572,14 @@ if wp:
     def zahl(wert: float, einheit: str) -> str:
         return f"{wert:.1f} {einheit}".replace(".", ",")
 
-    q = st.columns(5)
+    q = st.columns(4)
     for spalte, titel, werte, einheit, hilfe in (
             (q[0], "Strom", [b.strom_kw[heute].sum() / 4 for b in (b_ref, b_opt)], "kWh", "Heizen, Warmwasser und Heizstab"),
             (q[1], "davon Warmwasser", [b.ww_kw[heute].sum() / 4 for b in (b_ref, b_opt)], "kWh",
              "Warmwasser wird das ganze Jahr gebraucht. Deshalb läuft die Wärmepumpe auch im Sommer."),
             (q[2], "davon Heizstab", [b.stab_kw[heute].sum() / 4 for b in (b_ref, b_opt)], "kWh", "Macht aus 1 kWh Strom nur 1 kWh Wärme"),
             (q[3], "Ø Raumtemperatur", [b.raum_c[:n_heute].mean() for b in (b_ref, b_opt)], "°C",
-             "Ist es im Mittel kühler, kommt ein Teil der Ersparnis daher und nicht vom Verschieben."),
-            (q[4], "Raumtemp. um 24 Uhr", [b.raum_c[n_heute] for b in (b_ref, b_opt)], "°C",
-             "Mehr oder weniger Wärme als um 0 Uhr (Raum und Warmwasser) zählt in den Tageskosten mit dem Strom, den sie am Folgetag "
-             "kostet: " + euro(waermeaenderung_ct(erg, tag, True), True) + ".")):
+             "Ist es im Mittel kühler, kommt ein Teil der Ersparnis daher und nicht vom Verschieben.")):
         spalte.metric(titel, zahl(werte[1], einheit), f"wie geplant {zahl(werte[0], einheit)}", delta_color="off", delta_arrow="off", help=hilfe)
     f = make_subplots(specs=[[{"secondary_y": True}]])
     f.add_scatter(x=x, y=b_opt.strom_kw - b_opt.stab_kw - b_opt.ww_kw, name="Heizen optimiert", stackgroup="w", fillcolor=FARBEN[WAERMEPUMPE],
@@ -622,22 +613,18 @@ if speicher:
     st.subheader("Batteriespeicher")
     st.caption("Dargestellt für den dynamischen Tarif, optimiert. Der Ladestand um 0 Uhr ist der vom Ende des Vortags: Alle Tage ab dem "
                + f"{kette_ab or date(JAHR, 1, 1):%d.%m.} werden" + " mit den Einstellungen links nacheinander gerechnet. Geplant wird über beide Tage, am nächsten Tag wird mit "
-               "neuen Preisen neu geplant. Die Kacheln gelten für den gewählten Tag.")
+               "neuen Preisen neu geplant. Solange PV-Überschuss da ist, lädt der Speicher so viel wie möglich, bis er voll ist. Erst danach wird "
+               "eingespeist. Die Kacheln gelten für den gewählten Tag.")
     plan, plan_ref = erg.speicher_opt, erg.speicher_ref
     aus_pv = speicher_aus_pv_kw(erg, True)
     heute = np.asarray(erg.index.date == tag)
-    um_24 = int(heute.sum())
-    q = st.columns(3 + speicher.netzladen)
+    q = st.columns(2 + speicher.netzladen)
     q[0].metric("Geladen aus PV", f"{aus_pv[heute].sum() / 4:.1f} kWh".replace(".", ","))
     if speicher.netzladen:
         q[1].metric("Geladen aus dem Netz", f"{(plan.laden_kw - aus_pv)[heute].sum() / 4:.1f} kWh".replace(".", ","))
-    q[-2].metric("Ans Haus abgegeben", f"{plan.entladen_kw[heute].sum() / 4:.1f} kWh".replace(".", ","),
+    q[-1].metric("Ans Haus abgegeben", f"{plan.entladen_kw[heute].sum() / 4:.1f} kWh".replace(".", ","),
                 f"wie geplant {plan_ref.entladen_kw[heute].sum() / 4:.1f} kWh".replace(".", ","), delta_color="off",
                 delta_arrow="off", help="„Wie geplant“: lädt nur PV-Überschuss und entlädt bei Bedarf, ohne auf den Preis zu achten.")
-    q[-1].metric("Ladestand um 24 Uhr", f"{plan.ladestand_kwh[um_24]:.1f} kWh".replace(".", ","),
-                f"um 0 Uhr {plan.ladestand_kwh[0]:.1f} kWh".replace(".", ","), delta_color="off", delta_arrow="off",
-                help="Der Unterschied zählt in den Tageskosten mit dem Wert, den der Strom am Folgetag hat: "
-                     + euro(restwert_ct(erg, tag, True), True) + ".")
     f = make_subplots(specs=[[{"secondary_y": True}]])
     f.add_scatter(x=x, y=aus_pv, name="Lädt aus PV", stackgroup="s", fillcolor=PV_FARBE, line=dict(width=0, shape="hv"))
     if speicher.netzladen:
@@ -711,7 +698,8 @@ with st.expander("So wird gerechnet"):
   Die Vorhersage für den gewählten Tag gilt als fehlerfrei, die Ersparnis ist also eher zu hoch.
 - **Batteriespeicher** (wenn eingeschaltet): {KAPAZITAET_KWH:g} kWh, 0,5 kW je kWh, untere und obere Ladegrenze einstellbar, Wirkungsgrad {WIRKUNGSGRAD_GESAMT:.0%} für Laden und
   Entladen zusammen. Solarstrom geht zuerst in den eigenen Verbrauch und
-  erst danach in den Speicher: In jeder Viertelstunde lädt nur der Überschuss. Haushaltsgeräte starten nur, wenn der PV-Überschuss für das ganze
+  erst danach in den Speicher: In jeder Viertelstunde lädt nur der Überschuss. Der Speicher lädt dabei immer so viel wie möglich, bis er voll ist, denn
+  der spätere Verbrauch ist in Wirklichkeit nicht genau bekannt. Eingespeist wird nur, was er nicht aufnehmen kann. Haushaltsgeräte starten nur, wenn der PV-Überschuss für das ganze
   Programm reicht. Gibt es im Zeitfenster keine solche Zeit, zählt nur der Preis. „Wie geplant“ entlädt er, sobald das Haus Strom braucht, optimiert dann, wenn es am
   meisten spart. Mit „Auch aus dem Netz laden“ darf die Optimierung auch billigen Netzstrom laden, außer während einer § 14a-Dimmung. Er speist nichts ein. Die Tage sind verkettet: Am 01.01. steht er
   an der unteren Ladegrenze, danach beginnt jeder Tag mit dem Ladestand vom Ende des Vortags. Er plant über Tag und Folgetag, übernommen wird nur der erste Tag.
