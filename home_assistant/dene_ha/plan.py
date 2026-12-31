@@ -58,6 +58,30 @@ def zeitraum(a: int, z: int) -> str:
     return f"{TAGE[lokal(a).weekday()]} {lokal(a):%H:%M}–{lokal(z):%H:%M}"
 
 
+def restlast(g: dict, namen) -> list[float]:
+    """Grundlast in kW: Standardlastprofil ohne den Anteil der einzeln geplanten Geräte ``namen``."""
+    faktor = 1 - sum(g["anteil"].get(name, 0) for name in namen)
+    return [x * faktor for x in g["last"][:len(g["zeit"])]]
+
+
+def deckung(g: dict, namen, mit_pv: bool, entladen_kw: list[float] | None = None) -> dict:
+    """Wer deckt die Grundlast? Solarstrom und Speicher gehen zuerst in die Grundlast, erst der Rest in die Geräte."""
+    last, n = restlast(g, namen), len(g["zeit"])
+    pv = g["pv"] if mit_pv and g["pv"] is not None else [0.0] * n
+    solar = [min(p, x) for p, x in zip(pv, last)]
+    speicher = [min(e, x - s) for e, x, s in zip(entladen_kw or [0.0] * n, last, solar)]
+    netz = [x - s - b for x, s, b in zip(last, solar, speicher)]
+    heute = lokal(g["zeit"][0]).date()
+    tage = {"heute": [i for i, t in enumerate(g["zeit"]) if lokal(t).date() == heute]}
+    tage["morgen"] = [i for i in range(n) if i not in set(tage["heute"])]
+
+    def summe(reihe: list[float], tag: str) -> float:
+        return round(sum(reihe[i] for i in tage[tag]) * DT_H, 1)
+    reihen = {"solar": solar, "speicher": speicher, "netz": netz}
+    return {**{k: [round(x, 3) for x in r] for k, r in reihen.items()}, "pv": [round(x, 2) for x in pv],
+            "kwh": {tag: {"last": summe(last, tag), **{k: summe(r, tag) for k, r in reihen.items()}} for tag in tage if tage[tag]}}
+
+
 def vergleiche(g: dict, km: float, fertig: dict[str, tuple[int, time]], modul3: bool = True, mit_pv: bool = True) -> dict:
     """Vergleich mit den vorbereiteten Daten ``g`` aus ``modell.grundlage``.
 
@@ -65,8 +89,7 @@ def vergleiche(g: dict, km: float, fertig: dict[str, tuple[int, time]], modul3: 
     """
     ts, preis = g["zeit"], g["preis"]["on" if modul3 else "off"]
     pv_an = mit_pv and g["pv"] is not None
-    faktor = 1 - sum(g["anteil"].get(name, 0) for name in fertig)       # Haushalt ohne die einzeln gerechneten Geräte
-    ueberschuss = [max(p - x * faktor, 0.0) for p, x in zip(g["pv"], g["last"])] if pv_an else [0.0] * len(ts)
+    ueberschuss = [max(p - x, 0.0) for p, x in zip(g["pv"], restlast(g, fertig))] if pv_an else [0.0] * len(ts)
     ende_bekannt, liste = ts[-1] + VH, []
     for name, (tage, uhrzeit) in fertig.items():
         profil = eauto_profil(km, **g["eauto"]) if name == "E-Auto" else g["profile"][name]

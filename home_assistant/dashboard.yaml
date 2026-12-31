@@ -236,31 +236,67 @@ views:
             graph_span: 36h
             span: {start: hour}
             now: {show: true, label: jetzt}
-            yaxis: [{min: 0, max: "~2", decimals: 1, apex_config: {tickAmount: 4, title: {text: "kWh"}}}]
+            stacked: true
+            yaxis:
+              - {id: leistung, min: "~-5", max: "~5", decimals: 1, apex_config: {tickAmount: 4, title: {text: "Leistung in kW"}}}
+              - id: stand
+                min: "~-10"
+                max: "~10"
+                opposite: true
+                apex_config:
+                  tickAmount: 4
+                  title: {text: "Ladestand in kWh"}
+                  labels:
+                    formatter: |
+                      EVAL:function (v) { return v < 0 ? "" : v.toFixed(0); }
             apex_config:
-              chart: {height: 240px}
+              chart: {height: 280px}
+              legend: {show: true, position: bottom}
+              plotOptions: {bar: {columnWidth: "100%", borderRadius: 0}}
               xaxis:
                 labels: {datetimeFormatter: {day: "dd.MM.", hour: "HH:mm"}}
               tooltip:
                 y:
                   formatter: |
-                    EVAL:function (v) { return v === null || v === undefined ? "–" : v.toFixed(1).replace(".", ",") + " kWh"; }
+                    EVAL:function (v, o) { return v === null || v === undefined ? "–" : Math.abs(v).toFixed(1).replace(".", ",") + (o.seriesIndex === 3 ? " kWh" : " kW"); }
             all_series_config: {extend_to: false, show: {legend_value: false}}
             series:
               - entity: sensor.dene_optimierung
-                name: Ladestand mit Plan
-                type: area
-                stroke_width: 2
-                opacity: 0.3
+                name: Lädt aus PV
+                type: column
+                yaxis_id: leistung
+                color: "#f9a825"
+                data_generator: |
+                  const a = entity.attributes; return a.speicher ? a.zeit.map((t, i) => [t * 1000, a.speicher.laedt_pv[i]]) : [];
+              - entity: sensor.dene_optimierung
+                name: Lädt aus dem Netz
+                type: column
+                yaxis_id: leistung
+                color: "#78909c"
+                data_generator: |
+                  const a = entity.attributes; return a.speicher ? a.zeit.map((t, i) => [t * 1000, a.speicher.laedt_netz[i]]) : [];
+              - entity: sensor.dene_optimierung
+                name: Entlädt ins Haus
+                type: column
+                yaxis_id: leistung
                 color: "#00897b"
                 data_generator: |
-                  const a = entity.attributes; return a.speicher ? a.zeit.map((t, i) => [t * 1000, a.speicher.stand[i]]) : [];
+                  const a = entity.attributes; return a.speicher ? a.zeit.map((t, i) => [t * 1000, -a.speicher.entlaedt[i]]) : [];
               - entity: sensor.dene_optimierung
-                name: wenn alles jetzt startet
-                stroke_width: 2
-                color: "#b0bec5"
+                name: Ladestand
+                type: line
+                yaxis_id: stand
+                curve: straight
+                stroke_width: 3
+                color: "#263238"
                 data_generator: |
-                  const a = entity.attributes; return a.speicher ? a.zeit.map((t, i) => [t * 1000, a.speicher.stand_jetzt[i]]) : [];
+                  const a = entity.attributes; return a.speicher ? a.zeit.map((t, i) => [t * 1000, a.speicher.stand[i]]) : [];
+          - type: markdown
+            text_only: true
+            grid_options: {columns: full}
+            content: |
+              {% set p = state_attr('sensor.dene_optimierung', 'speicher') %}
+              {% if p %}Über null lädt der Speicher, unter null versorgt er das Haus. Geladen: {{ p.kwh_pv | string | replace('.', ',') }} kWh aus PV, {{ p.kwh_netz | string | replace('.', ',') }} kWh aus dem Netz. Entladen: {{ p.kwh_haus | string | replace('.', ',') }} kWh.{% endif %}
       - type: grid
         column_span: 3
         cards:
@@ -276,6 +312,7 @@ views:
             yaxis: [{min: "~0", max: "~40", decimals: 0, apex_config: {tickAmount: 4, title: {text: "ct/kWh"}}}]
             apex_config:
               chart: {height: 280px}
+              legend: {show: true, position: bottom}
               xaxis:
                 labels: {datetimeFormatter: {day: "dd.MM.", hour: "HH:mm"}}
               tooltip:
@@ -342,6 +379,7 @@ views:
               - {id: ertrag, min: 0, max: "~1.2", decimals: 1, opposite: true, apex_config: {tickAmount: 4, title: {text: "kW"}}}
             apex_config:
               chart: {height: 240px}
+              legend: {show: true, position: bottom}
               xaxis:
                 labels: {datetimeFormatter: {day: "dd.MM.", hour: "HH:mm"}}
               tooltip:
@@ -375,7 +413,7 @@ views:
               {% set s = state_attr('sensor.dene_optimierung', 'sonne') %}
               {% if s %}Ertrag der 7,2-kWp-Anlage: heute **{{ s.ertrag_kwh.heute | string | replace('.', ',') }} kWh**, morgen **{{ s.ertrag_kwh.morgen | string | replace('.', ',') }} kWh**. Vorhersage: Open-Meteo/DWD.{% else %}Keine Wettervorhersage verfügbar.{% endif %}
           - type: heading
-            heading: Standardlastprofil Haushalt
+            heading: Wer deckt die Grundlast?
             heading_style: title
           - type: custom:apexcharts-card
             grid_options: {columns: full}
@@ -383,28 +421,52 @@ views:
             graph_span: 36h
             span: {start: hour}
             now: {show: true, label: jetzt}
+            stacked: true
             yaxis: [{min: 0, max: "~1", decimals: 2, apex_config: {tickAmount: 4, title: {text: "kW"}}}]
             apex_config:
-              chart: {height: 240px}
+              chart: {height: 280px}
+              legend: {show: true, position: bottom}
+              plotOptions: {bar: {columnWidth: "100%", borderRadius: 0}}
               xaxis:
                 labels: {datetimeFormatter: {day: "dd.MM.", hour: "HH:mm"}}
               tooltip:
                 y:
                   formatter: |
                     EVAL:function (v) { return v === null || v === undefined ? "–" : v.toFixed(2).replace(".", ",") + " kW"; }
-            all_series_config: {extend_to: false, curve: stepline, show: {legend_value: false}}
+            all_series_config: {extend_to: false, show: {legend_value: false}}
             series:
               - entity: sensor.dene_optimierung
-                name: Standardlastprofil H25
-                type: area
-                stroke_width: 2
-                opacity: 0.2
-                color: "#1565c0"
+                name: Solar direkt
+                type: column
+                color: "#f9a825"
                 data_generator: |
-                  const l = entity.attributes.lastprofil; return l ? l.zeit.map((t, i) => [t * 1000, l.kw[i]]) : [];
+                  const a = entity.attributes; return a.deckung ? a.zeit.map((t, i) => [t * 1000, a.deckung.solar[i]]) : [];
+              - entity: sensor.dene_optimierung
+                name: Aus dem Speicher
+                type: column
+                color: "#00897b"
+                data_generator: |
+                  const a = entity.attributes; return a.deckung ? a.zeit.map((t, i) => [t * 1000, a.deckung.speicher[i]]) : [];
+              - entity: sensor.dene_optimierung
+                name: Aus dem Netz
+                type: column
+                color: "#b0bec5"
+                data_generator: |
+                  const a = entity.attributes; return a.deckung ? a.zeit.map((t, i) => [t * 1000, a.deckung.netz[i]]) : [];
+              - entity: sensor.dene_optimierung
+                name: PV-Leistung
+                type: line
+                curve: stepline
+                stroke_width: 2
+                color: "#c2410c"
+                data_generator: |
+                  const a = entity.attributes; return a.deckung ? a.zeit.map((t, i) => [t * 1000, a.deckung.pv[i]]) : [];
           - type: markdown
             text_only: true
             grid_options: {columns: full}
             content: |
-              {% set l = state_attr('sensor.dene_optimierung', 'lastprofil') %}
-              {% if l %}BDEW-Profil H25 für den jeweiligen Monat, morgen **{{ l.morgen_kwh | string | replace('.', ',') }} kWh**. Ganzer Haushalt ohne E-Auto, skaliert auf 3.099 kWh im Jahr.{% endif %}
+              {% set d = state_attr('sensor.dene_optimierung', 'deckung') %}
+              {% macro k(x) %}{{ x | string | replace('.', ',') }} kWh{% endmacro %}
+              {% if d %}{% for tag, x in d.kwh.items() %}{{ 'Heute noch' if tag == 'heute' else 'Morgen' }}: Grundlast **{{ k(x.last) }}**, davon {{ k(x.solar) }} Solar, {{ k(x.speicher) }} Speicher, {{ k(x.netz) }} Netz. {% endfor %}
+
+              Grundlast: BDEW-Standardlastprofil H25 für den jeweiligen Monat, ohne E-Auto und ohne die oben gewählten Geräte.{% endif %}

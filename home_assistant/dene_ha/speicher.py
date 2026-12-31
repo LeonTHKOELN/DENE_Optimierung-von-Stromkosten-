@@ -22,7 +22,9 @@ from dene_shift.speicher import C_RATE, Speicher, eigenverbrauch
 from dene_shift.geraete import DT_H, Geraet, lastgang
 
 from .live import VH
-from .plan import eauto_profil, zeitraum
+from .plan import eauto_profil, restlast, zeitraum
+
+VERSION = 2                                     # bei neuem Inhalt von speicher.json erhöhen
 
 
 def _highs(msg=False, timeLimit=None, gapAbs=None, **_):
@@ -37,8 +39,7 @@ def plane(g: dict, verbraucher: list[dict], km: float, modul3: bool, mit_pv: boo
     preis = np.array(g["preis"]["on" if modul3 else "off"])
     pv = np.array(g["pv"]) if mit_pv and g["pv"] is not None else np.zeros(n)
     verguetung = np.array(g["verguetung"])
-    faktor = 1 - sum(g["anteil"].get(v["name"], 0) for v in verbraucher)
-    grund = np.array(g["last"][:n]) * faktor
+    grund = np.array(restlast(g, [v["name"] for v in verbraucher]))
     aktiv = [v for v in verbraucher if "start" in v]
     geraete = [Geraet(v["name"], tuple(eauto_profil(km, **g["eauto"]) if v["name"] == "E-Auto" else g["profile"][v["name"]]), 1)
                for v in aktiv]
@@ -63,9 +64,12 @@ def plane(g: dict, verbraucher: list[dict], km: float, modul3: bool, mit_pv: boo
     last_jetzt = [lastgang(n, x, 0) for x in geraete]
     sp_jetzt = eigenverbrauch(sp, grund + sum(last_jetzt, np.zeros(n)), pv, n, start_kwh)
     jetzt_eur, plan_eur = kosten(last_jetzt, sp_jetzt, pv), kosten(erg.last_kw.values(), erg.speicher, erg.pv_kw)
-    starts, stand = {x.name: int(np.flatnonzero(erg.last_kw[x.name] > 1e-6)[0]) for x in geraete}, erg.speicher.ladestand_kwh
+    starts = {x.name: int(np.flatnonzero(erg.last_kw[x.name] > 1e-6)[0]) for x in geraete}
+    plan, last, erzeugung = erg.speicher, sum(erg.last_kw.values(), np.zeros(n)), erg.pv_kw
     if plan_eur >= jetzt_eur:                   # die PV-Regel des Modells kann in Einzelfällen teurer sein: dann jetzt starten
-        starts, stand, plan_eur = dict.fromkeys(starts, 0), sp_jetzt.ladestand_kwh, jetzt_eur
+        starts, plan_eur = dict.fromkeys(starts, 0), jetzt_eur
+        plan, last, erzeugung = sp_jetzt, sum(last_jetzt, np.zeros(n)), pv
+    aus_pv = np.minimum(plan.laden_kw, np.maximum(erzeugung - grund - last, 0))
 
     neu = []
     for v in verbraucher:
@@ -75,14 +79,17 @@ def plane(g: dict, verbraucher: list[dict], km: float, modul3: bool, mit_pv: boo
             v |= {"jetzt": s == 0, "start": ts[s], "ende": ts[s] + dauer, "zeit": zeitraum(ts[s], ts[s] + dauer)}
         neu.append(v)
     return neu, {"kwh": kwh, "jetzt_eur": jetzt_eur, "plan_eur": plan_eur, "ersparnis_eur": round(jetzt_eur - plan_eur, 2),
-                 "stand": [round(float(x), 2) for x in stand[:n]], "stand_jetzt": [round(float(x), 2) for x in sp_jetzt.ladestand_kwh[:n]]}
+                 "stand": [round(float(x), 2) for x in plan.ladestand_kwh[:n]],
+                 **{k: [round(float(x), 3) for x in r] for k, r in (("laedt_pv", aus_pv), ("laedt_netz", plan.laden_kw - aus_pv), ("entlaedt", plan.entladen_kw))},
+                 "kwh_pv": round(float(aus_pv.sum()) * DT_H, 1), "kwh_netz": round(float((plan.laden_kw - aus_pv).sum()) * DT_H, 1),
+                 "kwh_haus": round(float(plan.entladen_kw.sum()) * DT_H, 1)}
 
 
 def mit_speicher(g: dict, verbraucher: list[dict], ordner: Path, schluessel: list, kwh: float, **einstellungen) -> tuple[list[dict], dict]:
     """Wie ``plane``, merkt sich aber den virtuellen Ladestand und rechnet je Viertelstunde und Einstellung nur einmal."""
     datei, start = ordner / "speicher.json", g["zeit"][0]
     alt = json.loads(datei.read_text(encoding="utf-8")) if datei.exists() else None
-    schluessel = json.loads(json.dumps([g["erstellt"], kwh, *schluessel]))
+    schluessel = json.loads(json.dumps([VERSION, g["erstellt"], kwh, *schluessel]))
     if alt is not None and alt["schluessel"] == schluessel:
         return alt["verbraucher"], alt["speicher"]
     start_kwh = 0.0

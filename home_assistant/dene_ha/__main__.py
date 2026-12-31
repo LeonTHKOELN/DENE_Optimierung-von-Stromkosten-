@@ -14,9 +14,9 @@ from datetime import time
 from pathlib import Path
 
 from . import live
-from .plan import lokal, vergleiche
+from .plan import deckung, lokal, vergleiche
 
-VERSION = 3                                     # bei neuem Inhalt von grundlage.json erhöhen
+VERSION = 4                                     # bei neuem Inhalt von grundlage.json erhöhen
 ORDNER = Path(__file__).resolve().parents[2] / "daten" / "cache" / "home_assistant"
 STANDARD = {"km": "31", "pv": "on", "modul3": "on", "eauto": "07:00", "waschtrockner": "20:00", "spuelmaschine": "07:00",
             "speicher": "off", "speicher_kwh": "10", "netzladen": "off", "eauto_tag": "Morgen", "waschtrockner_tag": "Morgen", "spuelmaschine_tag": "Morgen", "aus": ""}
@@ -84,7 +84,8 @@ def ausgabe(argumente: list[str], jetzt: float, ordner: Path = ORDNER) -> dict:
                 g, erg["verbraucher"], ordner, sorted(argumente), kwh, km=km, modul3=modul3, mit_pv=mit_pv, netzladen=netzladen)
         except Exception as fehler:             # dann wenigstens die Zeiten ohne Speicher zeigen
             hinweis = f"{hinweis} Speicher nicht gerechnet: {type(fehler).__name__}: {fehler}"[:400].strip()
-    return {"stand": "OK", "hinweis": hinweis, "berechnet": f"{lokal(jetzt):%H:%M}", "sonne": g["sonne"], "lastprofil": g["lastprofil"],
+    return {"stand": "OK", "hinweis": hinweis, "berechnet": f"{lokal(jetzt):%H:%M}", "sonne": g["sonne"],
+            "deckung": deckung(g, fertig, mit_pv, speicher and speicher["entlaedt"]),
             "speicher": speicher, **erg}
 
 

@@ -223,7 +223,7 @@ command_line:
       command_timeout: 120
       scan_interval: 300
       value_template: "{{ value_json.stand }}"
-      json_attributes: [hinweis, berechnet, bekannt_bis, preis_jetzt, verbraucher, zeit, preis, sonne, lastprofil, speicher]
+      json_attributes: [hinweis, berechnet, bekannt_bis, preis_jetzt, verbraucher, zeit, preis, sonne, deckung, speicher]
 
 shell_command:
   # Im Hintergrund, weil Home Assistant Befehle nach 60 s abbricht

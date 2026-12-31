@@ -161,16 +161,18 @@ def test_pv_regel_wie_in_der_app(monkeypatch, tmp_path):
     assert not v["pv_reicht"] and plan.lokal(v["start"]).hour < 5 and v["pv_max_kw"] < v["bedarf_kw"]
 
 
-def test_standardlastprofil(monkeypatch, tmp_path):
-    """Heute gilt H25 für Dezember, ab Mitternacht für Januar (Neujahr = Feiertag)."""
-    _quellen(monkeypatch, _unix(2027, 1, 1))                          # Preise nur bis heute 24 Uhr
-    l = start.ausgabe([], JETZT, tmp_path)["lastprofil"]
-    assert l["zeit"][-1] == MORGEN_24 - 900 and len(l["kw"]) == len(l["zeit"])
-    kw = dict(zip(l["zeit"], l["kw"]))
+def test_grundlast_h25_und_deckung(monkeypatch, tmp_path):
+    """Heute gilt H25 für Dezember, ab Mitternacht für Januar (Neujahr = Feiertag). Die Anteile ergeben die Grundlast."""
+    _quellen(monkeypatch, MORGEN_24, gti=lambda z: 500.0 if 10 <= z.hour < 14 else 0.0)
+    a = start.ausgabe(["aus=eauto,waschtrockner,spuelmaschine"], JETZT, tmp_path)
+    d, i = a["deckung"], a["zeit"].index(_unix(2027, 1, 1, 12))
     januar = modell.slp.jahresprofil(2027, modell.haushalt.VERBRAUCH_KWH)
     mittag = januar.loc["2027-01-01 12:00:00+01:00"]
-    assert mittag["tagtyp"] == "FT" and kw[_unix(2027, 1, 1, 12)] == pytest.approx(mittag["kw"], abs=0.001)
-    assert l["morgen_kwh"] == pytest.approx(januar.loc["2027-01-01", "kwh"].sum(), abs=0.06)
+    assert mittag["tagtyp"] == "FT" and d["solar"][i] == pytest.approx(mittag["kw"], abs=0.001) and d["netz"][i] == 0
+    m = d["kwh"]["morgen"]
+    assert m["last"] == pytest.approx(januar.loc["2027-01-01", "kwh"].sum(), abs=0.06)
+    assert m["solar"] + m["speicher"] + m["netz"] == pytest.approx(m["last"], abs=0.16) and m["speicher"] == 0 < m["solar"]
+    assert start.ausgabe(["pv=off"], JETZT, tmp_path)["deckung"]["kwh"]["morgen"]["solar"] == 0
 
 
 SPEICHER = ["speicher=on", "eauto=18:00", "spuelmaschine=18:00"]
@@ -187,6 +189,13 @@ def test_speicher_plan(monkeypatch, tmp_path, netz):
     assert len(s["stand"]) == len(a["zeit"]) and min(s["stand"]) >= -0.001 and max(s["stand"]) <= 10.001
     nachts = max(x for t, x in zip(a["zeit"], s["stand"]) if plan.lokal(t).hour == 5)
     assert nachts > 1 if netz == "on" else nachts < 0.01              # nur mit Netzladen nachts gefüllt
+    # Ladestand folgt aus Laden und Entladen, Speicherstrom deckt höchstens die Grundlast
+    eta = 0.9 ** 0.5
+    for i in range(len(s["stand"]) - 1):
+        laden = s["laedt_pv"][i] + s["laedt_netz"][i]
+        assert s["stand"][i + 1] - s["stand"][i] == pytest.approx((eta * laden - s["entlaedt"][i] / eta) / 4, abs=0.02)
+        assert min(s["laedt_pv"][i], s["laedt_netz"][i]) >= -0.001 and a["deckung"]["speicher"][i] <= s["entlaedt"][i] + 0.001
+    assert (s["kwh_netz"] > 0) == (netz == "on") and a["deckung"]["kwh"]["morgen"]["speicher"] > 0
     for v in a["verbraucher"]:
         assert v["ende"] <= v["spaetestens"] and "beste_eur" not in v
 

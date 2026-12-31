@@ -14,7 +14,7 @@ from dene_shift import geraete, haushalt, pv, slp
 from dene_shift.geraete import DT_H
 from dene_shift.tarif import STROMSTEUER_2027, Tarif, endkundenpreis
 
-from .live import VH, ZONE, tagesbeginn
+from .live import VH, ZONE
 from .plan import lokal
 
 
@@ -54,19 +54,14 @@ def grundlage(ts: list[int], boerse_ct: list[float], gti: dict[int, float] | Non
     if len(ts) != len(boerse_ct) or any(b - a != VH for a, b in zip(ts, ts[1:])):
         raise ValueError("Die Börsenpreise haben Lücken")
     pv_da = gti is not None and all(t in gti for t in ts)
-    bis_morgen = list(range(ts[0], tagesbeginn(lokal(ts[0]).date() + timedelta(days=2)), VH))
-    last = standardprofil(bis_morgen).tolist()
-    morgen = [i for i, t in enumerate(bis_morgen) if lokal(t).date() > lokal(ts[0]).date()]
     return {
         "zeit": ts,
         "preis": {name: strompreis(ts, boerse_ct, modul3).tolist() for name, modul3 in (("on", True), ("off", False))},
         "verguetung": pv.einspeiseverguetung(pd.Series(boerse_ct, dtype=float)).tolist(),
         "pv": pv_leistung([gti[t] for t in ts]).tolist() if pv_da else None,
-        "last": last,
+        "last": standardprofil(ts).tolist(),
         # Anteil der einzeln gerechneten Geräte am Haushaltsverbrauch, wird wie in der App herausgerechnet
         "anteil": {n: haushalt.geraete_kwh([n]) / haushalt.VERBRAUCH_KWH for n in ("Waschtrockner", "Spülmaschine")},
-        "lastprofil": {"zeit": bis_morgen, "kw": [round(x, 3) for x in last],
-                       "morgen_kwh": round(sum(last[i] for i in morgen) * DT_H, 1)},
         "sonne": sonne(gti, ts[0]) if gti else None,
         "profile": {n: list(geraete.STANDARD_GERAETE[n].profil_kw) for n in ("Waschtrockner", "Spülmaschine")},
         "eauto": {"kw": geraete.EAUTO_WALLBOX_KW, "kwh_100km": geraete.EAUTO_VERBRAUCH_KWH_100KM},
