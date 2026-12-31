@@ -1,0 +1,125 @@
+# Dashboard „DENE Optimierung“. Braucht die apexcharts-card.
+title: DENE Optimierung
+views:
+  - title: Optimierung
+    path: optimierung
+    icon: mdi:home-lightning-bolt
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        cards:
+          - type: markdown
+            content: |
+              {% set s = 'sensor.dene_optimierung' %}
+              {% set k = state_attr(s, 'kosten') %}
+              ## {{ states(s) }}
+              {% if state_attr(s, 'hinweis') %}{{ state_attr(s, 'hinweis') }}{% endif %}
+              {% if k %}
+              {{ state_attr(s, 'von') }} bis {{ state_attr(s, 'bis') }}, berechnet {{ state_attr(s, 'berechnet') }}
+
+              | Stromkosten | |
+              |:--|--:|
+              | wie geplant | {{ '%.2f' | format(k.geplant) | replace('.', ',') }} € |
+              | **optimiert** | **{{ '%.2f' | format(k.optimiert) | replace('.', ',') }} €** |
+              | Ersparnis | {{ '%.2f' | format(k.ersparnis) | replace('.', ',') }} € |
+
+              PV-Ertrag laut Vorhersage: {{ state_attr(s, 'pv_kwh') | string | replace('.', ',') }} kWh. Strom, der am Ende
+              im Speicher bleibt, ist gutgeschrieben. Ohne Grundpreis.
+              {% endif %}
+          - type: markdown
+            content: |
+              {% set s = 'sensor.dene_optimierung' %}
+              ## Vorschlag
+              {% if state_attr(s, 'geraete') %}
+              | Gerät | wie geplant | Vorschlag |
+              |:--|:--|:--|
+              {% for g in state_attr(s, 'geraete') -%}
+              | {{ g.name }} | {{ g.geplant }} | **{{ g.optimiert }}** |
+              {% endfor %}
+              {% else %}Kein verschiebbares Gerät im Szenario.{% endif %}
+              {% if state_attr(s, 'pruefung') %}
+              {{ 'Alle Prüfungen bestanden.' if false not in state_attr(s, 'pruefung').values() | list else 'Achtung: Eine Prüfung ist fehlgeschlagen.' }}
+              {% endif %}
+      - type: grid
+        cards:
+          - type: entities
+            title: Einstellungen
+            entities:
+              - input_select.dene_szenario
+              - input_select.dene_haushalt
+              - input_number.dene_km
+              - input_number.dene_speicher
+              - input_boolean.dene_modul3
+              - input_boolean.dene_netzladen
+      - type: grid
+        column_span: 3
+        cards:
+          - type: custom:apexcharts-card
+            grid_options: {columns: full}
+            header: {show: true, title: "Strompreis brutto (ct/kWh)"}
+            graph_span: 48h
+            span: {start: day}
+            now: {show: true, label: jetzt}
+            series:
+              - entity: sensor.dene_optimierung
+                name: Strompreis
+                curve: stepline
+                stroke_width: 2
+                color: "#444444"
+                show: {legend_value: false}
+                data_generator: |
+                  const r = entity.attributes.reihen; return r ? r.zeit.map((t, i) => [t * 1000, r.preis[i]]) : [];
+          - type: custom:apexcharts-card
+            grid_options: {columns: full}
+            header: {show: true, title: "Leistung optimiert (kW)"}
+            graph_span: 48h
+            span: {start: day}
+            now: {show: true, label: jetzt}
+            all_series_config: {curve: stepline, stroke_width: 2, show: {legend_value: false}}
+            series:
+              - entity: sensor.dene_optimierung
+                name: PV
+                color: "#ea5a00"
+                type: area
+                opacity: 0.25
+                data_generator: |
+                  const r = entity.attributes.reihen; return r ? r.zeit.map((t, i) => [t * 1000, r.pv[i]]) : [];
+              - entity: sensor.dene_optimierung
+                name: Haushalt
+                color: "#7f7f7f"
+                data_generator: |
+                  const r = entity.attributes.reihen; return r ? r.zeit.map((t, i) => [t * 1000, r.haushalt[i]]) : [];
+              - entity: sensor.dene_optimierung
+                name: E-Auto
+                color: "#c00000"
+                data_generator: |
+                  const r = entity.attributes.reihen; const g = r && r.optimiert["E-Auto"]; return g ? r.zeit.map((t, i) => [t * 1000, g[i]]) : [];
+              - entity: sensor.dene_optimierung
+                name: Waschtrockner
+                color: "#9b1a7b"
+                data_generator: |
+                  const r = entity.attributes.reihen; const g = r && r.optimiert["Waschtrockner"]; return g ? r.zeit.map((t, i) => [t * 1000, g[i]]) : [];
+              - entity: sensor.dene_optimierung
+                name: Spülmaschine
+                color: "#1f77b4"
+                data_generator: |
+                  const r = entity.attributes.reihen; const g = r && r.optimiert["Spülmaschine"]; return g ? r.zeit.map((t, i) => [t * 1000, g[i]]) : [];
+          - type: custom:apexcharts-card
+            grid_options: {columns: full}
+            header: {show: true, title: "Ladestand Speicher (kWh)"}
+            graph_span: 48h
+            span: {start: day}
+            now: {show: true, label: jetzt}
+            all_series_config: {curve: straight, stroke_width: 2, show: {legend_value: false}}
+            series:
+              - entity: sensor.dene_optimierung
+                name: wie geplant
+                color: "#aaaaaa"
+                data_generator: |
+                  const r = entity.attributes.reihen; return r ? r.zeit.map((t, i) => [t * 1000, r.speicher_geplant[i]]) : [];
+              - entity: sensor.dene_optimierung
+                name: optimiert
+                color: "#c00000"
+                data_generator: |
+                  const r = entity.attributes.reihen; return r ? r.zeit.map((t, i) => [t * 1000, r.speicher_optimiert[i]]) : [];

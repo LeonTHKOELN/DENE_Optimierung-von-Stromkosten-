@@ -1,0 +1,6 @@
+dene-optimierung:
+  mode: yaml
+  title: DENE Optimierung
+  icon: mdi:home-lightning-bolt
+  show_in_sidebar: true
+  filename: dene_optimierung/home_assistant/dashboard.yaml

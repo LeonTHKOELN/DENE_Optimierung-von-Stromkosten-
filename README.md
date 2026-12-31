@@ -20,6 +20,8 @@ python -m streamlit run app.py
 Die App öffnet sich im Browser unter `http://localhost:8501`, beendet wird sie im Terminal mit `Ctrl + C`.
 Später genügen `source .venv/bin/activate` und die letzte Zeile. Tests: `python -m pytest -q tests`
 
+Die Live-Planung für Home Assistant (AP8) steht in [`home_assistant/`](home_assistant/README.md).
+
 ## Bedienung
 
 - **Seitenleiste:** oben zwei eingeklappte Bereiche, darunter § 14a Modul 3, PV-Anlage, Batteriespeicher, Wärmepumpe und die steuerbaren Geräte mit

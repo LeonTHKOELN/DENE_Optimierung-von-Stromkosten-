@@ -1,0 +1,59 @@
+"""Live-Daten: Börsenpreis (Energy-Charts) und Wettervorhersage (Open-Meteo, Modell DWD ICON).
+
+Beide Reihen kommen als {Unix-Zeit des Viertelstundenbeginns: Wert}. Antworten werden 10 Minuten zwischengespeichert.
+
+    Börsenpreis   https://api.energy-charts.info   Gebotszone DE-LU, EUR/MWh, hier umgerechnet in ct/kWh
+    Einstrahlung  https://open-meteo.com           W/m² auf die Modulfläche, CC BY 4.0
+"""
+from __future__ import annotations
+
+import json
+import time
+import urllib.parse
+import urllib.request
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+ZONE = ZoneInfo("Europe/Berlin")
+VH = 900                                        # Viertelstunde in Sekunden
+CACHE_S = 600
+STANDORT = {"latitude": 50.94, "longitude": 6.96}    # Köln, passend zum Netzentgelt von RheinNetz (Annahme)
+MODUL = {"tilt": 35, "azimuth": 0}                   # 35° Süd wie im PV-Modell (Daten-Logbuch, PV_Anlage_SFH28)
+
+
+def tagesbeginn(tag: date) -> int:
+    return int(datetime(tag.year, tag.month, tag.day, tzinfo=ZONE).timestamp())
+
+
+def _json(url: str, params: dict) -> dict:
+    anfrage = urllib.request.Request(f"{url}?{urllib.parse.urlencode(params)}", headers={"User-Agent": "DENE TH Koeln"})
+    with urllib.request.urlopen(anfrage, timeout=30) as antwort:
+        return json.loads(antwort.read().decode("utf-8"))
+
+
+def _abruf(name: str, url: str, params: dict, ordner: Path) -> dict:
+    datei = ordner / f"{name}.json"
+    if datei.exists() and time.time() - datei.stat().st_mtime < CACHE_S:
+        gespeichert = json.loads(datei.read_text(encoding="utf-8"))
+        if gespeichert["params"] == params:
+            return gespeichert["daten"]
+    daten = _json(url, params)
+    ordner.mkdir(parents=True, exist_ok=True)
+    datei.write_text(json.dumps({"params": params, "daten": daten}), encoding="utf-8")
+    return daten
+
+
+def boersenpreis(heute: date, ordner: Path) -> dict[int, float]:
+    """Day-Ahead-Preis in ct/kWh für heute und, sobald veröffentlicht (ca. 13 Uhr), morgen."""
+    d = _abruf("preis", "https://api.energy-charts.info/price",
+               {"bzn": "DE-LU", "start": heute.isoformat(), "end": (heute + timedelta(days=1)).isoformat()}, ordner)
+    return {int(t): p / 10 for t, p in zip(d["unix_seconds"], d["price"]) if p is not None}
+
+
+def einstrahlung(ordner: Path) -> dict[int, float]:
+    """W/m² auf die Modulfläche, heute und morgen. Open-Meteo stempelt das Ende des Intervalls, hier gilt der Beginn."""
+    d = _abruf("wetter", "https://api.open-meteo.com/v1/dwd-icon",
+               {**STANDORT, **MODUL, "minutely_15": "global_tilted_irradiance", "past_days": 0, "forecast_days": 3,
+                "timeformat": "unixtime", "timezone": "Europe/Berlin"}, ordner)["minutely_15"]
+    return {int(t) - VH: float(g) for t, g in zip(d["time"], d["global_tilted_irradiance"]) if g is not None}
