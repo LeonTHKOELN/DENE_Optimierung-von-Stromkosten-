@@ -14,7 +14,7 @@ from datetime import time
 from pathlib import Path
 
 from . import live
-from .plan import deckung, lokal, vergleiche
+from .plan import deckung, lastgaenge, lokal, vergleiche
 
 VERSION = 4                                     # bei neuem Inhalt von grundlage.json erhöhen
 ORDNER = Path(__file__).resolve().parents[2] / "daten" / "cache" / "home_assistant"
@@ -86,7 +86,7 @@ def ausgabe(argumente: list[str], jetzt: float, ordner: Path = ORDNER) -> dict:
             hinweis = f"{hinweis} Speicher nicht gerechnet: {type(fehler).__name__}: {fehler}"[:400].strip()
     return {"stand": "OK", "hinweis": hinweis, "berechnet": f"{lokal(jetzt):%H:%M}", "sonne": g["sonne"],
             "deckung": deckung(g, fertig, mit_pv, speicher and speicher["entlaedt"]),
-            "speicher": speicher, **erg}
+            "last": lastgaenge(g, erg["verbraucher"], km), "speicher": speicher, **erg}
 
 
 if __name__ == "__main__":

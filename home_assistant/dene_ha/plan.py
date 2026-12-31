@@ -82,6 +82,16 @@ def deckung(g: dict, namen, mit_pv: bool, entladen_kw: list[float] | None = None
             "kwh": {tag: {"last": summe(last, tag), **{k: summe(r, tag) for k, r in reihen.items()}} for tag in tage if tage[tag]}}
 
 
+def lastgaenge(g: dict, verbraucher: list[dict], km: float) -> dict[str, list[float]]:
+    """Leistung in kW je Verbraucher, wenn jeder zu seiner besten Zeit läuft."""
+    reihen = {}
+    for v in verbraucher:
+        if "start" in v:
+            profil, s = eauto_profil(km, **g["eauto"]) if v["name"] == "E-Auto" else g["profile"][v["name"]], g["zeit"].index(v["start"])
+            reihen[v["name"]] = [0.0] * s + [round(x, 2) for x in profil] + [0.0] * (len(g["zeit"]) - s - len(profil))
+    return reihen
+
+
 def vergleiche(g: dict, km: float, fertig: dict[str, tuple[int, time]], modul3: bool = True, mit_pv: bool = True) -> dict:
     """Vergleich mit den vorbereiteten Daten ``g`` aus ``modell.grundlage``.
 

@@ -239,3 +239,17 @@ def test_karten_auch_bei_fehlenden_werten(monkeypatch, tmp_path):
         assert ("Beste Zeit" in texte_neu[0]) == (i < 3)
     for x in texte:                                                    # Sensor hat noch keine Werte
         umgebung.from_string(x).render(states=lambda e: "unknown", state_attr=lambda e, n: None, is_state=lambda *_: False)
+
+
+@pytest.mark.parametrize("argumente", [[], ["speicher=on"]])
+def test_lastgaenge_zur_besten_zeit(monkeypatch, tmp_path, argumente):
+    if argumente:
+        pytest.importorskip("highspy")
+    _quellen(monkeypatch, MORGEN_24, lambda z: 2.0 if 3 <= z.hour < 6 else 15.0)
+    a = start.ausgabe([*argumente, "aus=spuelmaschine"], JETZT, tmp_path)
+    assert list(a["last"]) == ["E-Auto", "Waschtrockner"]
+    for name, reihe in a["last"].items():
+        v = _je_name(a)[name]
+        an = [t for t, x in zip(a["zeit"], reihe) if x > 0]
+        assert len(reihe) == len(a["zeit"]) and an[0] == v["start"] and an[-1] + 900 == v["ende"]
+        assert sum(reihe) / 4 == pytest.approx(v["kwh"], abs=0.06)
