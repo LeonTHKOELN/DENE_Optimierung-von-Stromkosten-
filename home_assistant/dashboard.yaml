@@ -274,7 +274,9 @@ views:
           - type: heading
             heading: Sonne und PV-Ertrag
             heading_style: title
+            visibility: &mit_pv [{condition: state, entity: input_boolean.dene_pv, state: "on"}]
           - type: custom:apexcharts-card
+            visibility: *mit_pv
             grid_options: {columns: full}
             header: {show: false}
             graph_span: 36h
@@ -313,6 +315,7 @@ views:
                 data_generator: |
                   const s = entity.attributes.sonne; return s ? s.zeit.map((t, i) => [t * 1000, s.kw[i]]) : [];
           - type: markdown
+            visibility: *mit_pv
             text_only: true
             grid_options: {columns: full}
             content: |
@@ -321,7 +324,9 @@ views:
           - type: heading
             heading: Lastprofil mit E-Auto und Geräten
             heading_style: title
-          - type: custom:apexcharts-card
+          - &lastprofil
+            type: custom:apexcharts-card
+            visibility: *mit_pv
             grid_options: {columns: full}
             header: {show: false}
             graph_span: 36h
@@ -341,7 +346,8 @@ views:
                     EVAL:function (v, o) { if (v === null || v === undefined) return "–"; const n = o.series && o.series[o.seriesIndex + 1]; const w = o.seriesIndex < 3 && n ? v - n[o.dataPointIndex] : v; return w.toFixed(1).replace(".", ",") + " kW"; }
             all_series_config: {extend_to: false, curve: stepline, show: {legend_value: false}}
             series:
-              - entity: sensor.dene_optimierung
+              - &l_spuel
+                entity: sensor.dene_optimierung
                 name: Spülmaschine
                 type: area
                 stroke_width: 0
@@ -349,7 +355,8 @@ views:
                 color: "#ef6c00"
                 data_generator: |
                   const a = entity.attributes, d = a.deckung; if (!d) return []; const l = a.last || {}; return a.zeit.map((t, i) => [t * 1000, ["Spülmaschine", "Waschtrockner", "E-Auto"].reduce((x, n) => x + (l[n] ? l[n][i] : 0), d.solar[i] + d.speicher[i] + d.netz[i])]);
-              - entity: sensor.dene_optimierung
+              - &l_wasch
+                entity: sensor.dene_optimierung
                 name: Waschtrockner
                 type: area
                 stroke_width: 0
@@ -357,7 +364,8 @@ views:
                 color: "#8e24aa"
                 data_generator: |
                   const a = entity.attributes, d = a.deckung; if (!d) return []; const l = a.last || {}; return a.zeit.map((t, i) => [t * 1000, ["Waschtrockner", "E-Auto"].reduce((x, n) => x + (l[n] ? l[n][i] : 0), d.solar[i] + d.speicher[i] + d.netz[i])]);
-              - entity: sensor.dene_optimierung
+              - &l_eauto
+                entity: sensor.dene_optimierung
                 name: E-Auto
                 type: area
                 stroke_width: 0
@@ -365,7 +373,8 @@ views:
                 color: "#c62828"
                 data_generator: |
                   const a = entity.attributes, d = a.deckung; if (!d) return []; const l = a.last || {}; return a.zeit.map((t, i) => [t * 1000, ["E-Auto"].reduce((x, n) => x + (l[n] ? l[n][i] : 0), d.solar[i] + d.speicher[i] + d.netz[i])]);
-              - entity: sensor.dene_optimierung
+              - &l_grund
+                entity: sensor.dene_optimierung
                 name: Grundlast
                 type: area
                 stroke_width: 0
@@ -380,15 +389,26 @@ views:
                 color: "#2e7d32"
                 data_generator: |
                   const a = entity.attributes, d = a.deckung; if (!d) return []; return a.zeit.map((t, i) => [t * 1000, d.pv[i]]);
+          # Dasselbe Diagramm ohne PV
+          - <<: *lastprofil
+            visibility: [{condition: state, entity: input_boolean.dene_pv, state: "off"}]
+            series: [*l_spuel, *l_wasch, *l_eauto, *l_grund]
           - type: markdown
             text_only: true
             grid_options: {columns: full}
             content: |
-              Grundlast nach Standardlastprofil H25, dazu E-Auto und Geräte zu ihrer besten Zeit. Liegt die grüne Linie über den Flächen, deckt die PV-Anlage alles.
+              Grundlast nach Standardlastprofil H25, dazu E-Auto und Geräte zu ihrer besten Zeit.{% if is_state('input_boolean.dene_pv', 'on') %} Liegt die grüne Linie über den Flächen, deckt die PV-Anlage alles.{% endif %}
           - type: heading
             heading: Wer deckt die Grundlast?
             heading_style: title
-          - type: custom:apexcharts-card
+            visibility: &pv_oder_speicher
+              - condition: or
+                conditions:
+                  - {condition: state, entity: input_boolean.dene_pv, state: "on"}
+                  - {condition: state, entity: input_boolean.dene_speicher, state: "on"}
+          - &deckung
+            type: custom:apexcharts-card
+            visibility: *mit_pv
             grid_options: {columns: full}
             header: {show: false}
             graph_span: 36h
@@ -408,7 +428,8 @@ views:
                     EVAL:function (v, o) { if (v === null || v === undefined) return "–"; const n = o.series && o.series[o.seriesIndex + 1]; const w = o.seriesIndex < 2 && n ? v - n[o.dataPointIndex] : v; return w.toFixed(2).replace(".", ",") + " kW"; }
             all_series_config: {extend_to: false, curve: stepline, show: {legend_value: false}}
             series:
-              - entity: sensor.dene_optimierung
+              - &d_netz
+                entity: sensor.dene_optimierung
                 name: Aus dem Netz
                 type: area
                 stroke_width: 0
@@ -416,7 +437,8 @@ views:
                 color: "#b0bec5"
                 data_generator: |
                   const a = entity.attributes, d = a.deckung; if (!d) return []; return a.zeit.map((t, i) => [t * 1000, d.solar[i] + d.speicher[i] + d.netz[i]]);
-              - entity: sensor.dene_optimierung
+              - &d_speicher
+                entity: sensor.dene_optimierung
                 name: Aus dem Speicher
                 type: area
                 stroke_width: 0
@@ -439,13 +461,20 @@ views:
                 color: "#2e7d32"
                 data_generator: |
                   const a = entity.attributes, d = a.deckung; if (!d) return []; return a.zeit.map((t, i) => [t * 1000, d.pv[i]]);
+          # Dasselbe Diagramm ohne PV
+          - <<: *deckung
+            visibility:
+              - {condition: state, entity: input_boolean.dene_pv, state: "off"}
+              - {condition: state, entity: input_boolean.dene_speicher, state: "on"}
+            series: [*d_netz, *d_speicher]
           - type: markdown
+            visibility: *pv_oder_speicher
             text_only: true
             grid_options: {columns: full}
             content: |
               {% set d = state_attr('sensor.dene_optimierung', 'deckung') %}
               {% macro k(x) %}{{ x | string | replace('.', ',') }} kWh{% endmacro %}
-              {% if d %}{% for tag, x in d.kwh.items() %}{{ 'Heute noch' if tag == 'heute' else 'Morgen' }}: Grundlast **{{ k(x.last) }}**, davon {{ k(x.solar) }} Solar, {{ k(x.speicher) }} Speicher, {{ k(x.netz) }} Netz. {% endfor %}
+              {% if d %}{% for tag, x in d.kwh.items() %}{{ 'Heute noch' if tag == 'heute' else 'Morgen' }}: Grundlast **{{ k(x.last) }}**, davon {% if is_state('input_boolean.dene_pv', 'on') %}{{ k(x.solar) }} Solar, {% endif %}{{ k(x.speicher) }} Speicher, {{ k(x.netz) }} Netz. {% endfor %}
 
               Grundlast: BDEW-Standardlastprofil H25 für den jeweiligen Monat, ohne E-Auto und ohne die oben gewählten Geräte.{% endif %}
       - type: grid
