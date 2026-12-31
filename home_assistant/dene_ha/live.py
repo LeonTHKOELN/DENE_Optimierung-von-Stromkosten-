@@ -10,8 +10,6 @@ from __future__ import annotations
 
 import json
 import time
-import urllib.parse
-import urllib.request
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -28,6 +26,9 @@ def tagesbeginn(tag: date) -> int:
 
 
 def _json(url: str, params: dict) -> dict:
+    import urllib.parse
+    import urllib.request
+
     anfrage = urllib.request.Request(f"{url}?{urllib.parse.urlencode(params)}", headers={"User-Agent": "DENE TH Koeln"})
     with urllib.request.urlopen(anfrage, timeout=30) as antwort:
         return json.loads(antwort.read().decode("utf-8"))

@@ -7,6 +7,7 @@ Wetter kommen live per API, Tarif, PV-Anlage, Haushaltslast und Geräteprofile a
 | Datei | Inhalt |
 |---|---|
 | `dene_ha/live.py` | Börsenpreis (Energy-Charts) und Einstrahlung (Open-Meteo, DWD ICON) |
+| `dene_ha/modell.py` | Preise, PV-Überschuss und Profile aus `dene_shift`, einmal je Viertelstunde |
 | `dene_ha/plan.py` | Vergleich „jetzt“ und „beste Zeit“, Vereinfachungen |
 | `packages/dene.yaml` | Einstellungen, Sensor `sensor.dene_optimierung`, Automation |
 | `dashboard.yaml` | Dashboard „DENE Optimierung“ (braucht die apexcharts-card) |

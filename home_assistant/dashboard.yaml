@@ -64,6 +64,11 @@ views:
 
               Du sparst {{ eur(v.ersparnis_eur) }}
               {% endif %}{% endif %}
+              {% if v %}
+
+              Verbrauch: {{ v.kwh | string | replace('.', ',') }} kWh{% if v.solar_kwh is defined and is_state('input_boolean.dene_pv', 'on') %}, davon {{ v.solar_kwh | string | replace('.', ',') }} kWh Solarstrom{% endif %}
+              {% endif %}
+
               {% if v and v.hinweis %}_{{ v.hinweis }}_{% endif %}
           - type: tile
             entity: input_boolean.dene_eauto_schalten
@@ -103,6 +108,11 @@ views:
 
               Du sparst {{ eur(v.ersparnis_eur) }}
               {% endif %}{% endif %}
+              {% if v %}
+
+              Verbrauch: {{ v.kwh | string | replace('.', ',') }} kWh{% if v.solar_kwh is defined and is_state('input_boolean.dene_pv', 'on') %}, davon {{ v.solar_kwh | string | replace('.', ',') }} kWh Solarstrom{% endif %}
+              {% endif %}
+
               {% if v and v.hinweis %}_{{ v.hinweis }}_{% endif %}
           - type: tile
             entity: input_boolean.dene_waschtrockner_schalten
@@ -141,6 +151,11 @@ views:
 
               Du sparst {{ eur(v.ersparnis_eur) }}
               {% endif %}{% endif %}
+              {% if v %}
+
+              Verbrauch: {{ v.kwh | string | replace('.', ',') }} kWh{% if v.solar_kwh is defined and is_state('input_boolean.dene_pv', 'on') %}, davon {{ v.solar_kwh | string | replace('.', ',') }} kWh Solarstrom{% endif %}
+              {% endif %}
+
               {% if v and v.hinweis %}_{{ v.hinweis }}_{% endif %}
           - type: tile
             entity: input_boolean.dene_spuelmaschine_schalten

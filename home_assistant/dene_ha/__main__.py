@@ -7,13 +7,14 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time as uhr
 from datetime import time
 from pathlib import Path
 
 from . import live
-from .plan import lokal, sonne, vergleiche
+from .plan import lokal, vergleiche
 
 ORDNER = Path(__file__).resolve().parents[2] / "daten" / "cache" / "home_assistant"
 STANDARD = {"km": "31", "pv": "on", "modul3": "on", "eauto": "07:00", "waschtrockner": "20:00", "spuelmaschine": "07:00",
@@ -32,26 +33,43 @@ def einstellungen(argumente: list[str]) -> tuple[float, bool, dict[str, tuple[in
         name: (int(w[f"{k}_tag"] == "Morgen"), time.fromisoformat(w[k])) for k, name in NAMEN.items() if k not in w["aus"].split(",")}, w["modul3"] == "on"
 
 
-def ausgabe(argumente: list[str], jetzt: float, ordner: Path = ORDNER) -> dict:
-    km, mit_pv, fertig, modul3 = einstellungen(argumente)
-    start = int(jetzt // live.VH) * live.VH
-    preis = live.boersenpreis(lokal(jetzt).date(), ordner)
-    ts = [start]
+def _grundlage(start: int, jetzt: float, ordner: Path) -> dict | None:
+    """Vorbereitete Daten der laufenden Viertelstunde, bei Bedarf neu gerechnet. ``None`` ohne Börsenpreis für jetzt."""
+    datei = ordner / "grundlage.json"
+    if datei.exists():
+        g = json.loads(datei.read_text(encoding="utf-8"))
+        # Ohne Wetterdaten nach 5 Minuten erneut versuchen
+        if g["zeit"][0] == start and (g["sonne"] is not None or jetzt - g["erstellt"] < 300):
+            return g
+    from .modell import grundlage               # erst hier: pandas zu laden dauert am längsten
+    preis, ts = live.boersenpreis(lokal(jetzt).date(), ordner), [start]
     while ts[-1] in preis:
         ts.append(ts[-1] + live.VH)
     ts.pop()                                    # erste Viertelstunde ohne Preis
     if not ts:
-        return {"stand": "Keine Börsenpreise", "hinweis": "Energy-Charts liefert gerade keinen Preis für jetzt."}
-    gti, hinweis, wetter = None, "", None
+        return None
     try:
-        werte = live.einstrahlung(ordner)
-        wetter = sonne(werte, start)
-        if mit_pv:
-            gti = [werte[t] for t in ts]
+        gti = live.einstrahlung(ordner)
     except (OSError, KeyError):
+        gti = None
+    g = {"erstellt": jetzt, **grundlage(ts, [preis[t] for t in ts], gti)}
+    ordner.mkdir(parents=True, exist_ok=True)
+    neu = datei.with_suffix(f".{os.getpid()}.tmp")
+    neu.write_text(json.dumps(g), encoding="utf-8")
+    neu.replace(datei)
+    return g
+
+
+def ausgabe(argumente: list[str], jetzt: float, ordner: Path = ORDNER) -> dict:
+    km, mit_pv, fertig, modul3 = einstellungen(argumente)
+    g = _grundlage(int(jetzt // live.VH) * live.VH, jetzt, ordner)
+    if g is None:
+        return {"stand": "Keine Börsenpreise", "hinweis": "Energy-Charts liefert gerade keinen Preis für jetzt."}
+    hinweis = ""
+    if g["ueberschuss"] is None:
         hinweis = "Wettervorhersage nicht verfügbar" + (", gerechnet ohne PV." if mit_pv else ".")
-    return {"stand": "OK", "hinweis": hinweis, "berechnet": f"{lokal(jetzt):%H:%M}", "sonne": wetter,
-            **vergleiche(ts, [preis[t] for t in ts], gti, km, fertig, modul3)}
+    return {"stand": "OK", "hinweis": hinweis, "berechnet": f"{lokal(jetzt):%H:%M}", "sonne": g["sonne"],
+            **vergleiche(g, km, fertig, modul3, mit_pv)}
 
 
 if __name__ == "__main__":

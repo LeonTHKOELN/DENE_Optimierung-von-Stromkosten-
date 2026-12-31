@@ -72,6 +72,28 @@ input_number:
     mode: box
     initial: 31
     unit_of_measurement: km
+  # Verbrauch der aktivierten Verschiebungen, setzt die Automation
+  dene_eauto_kwh:
+    name: E-Auto Verbrauch
+    min: 0
+    max: 200
+    step: 0.1
+    mode: box
+    unit_of_measurement: kWh
+  dene_waschtrockner_kwh:
+    name: Waschtrockner Verbrauch
+    min: 0
+    max: 200
+    step: 0.1
+    mode: box
+    unit_of_measurement: kWh
+  dene_spuelmaschine_kwh:
+    name: Spülmaschine Verbrauch
+    min: 0
+    max: 200
+    step: 0.1
+    mode: box
+    unit_of_measurement: kWh
 
 input_boolean:
   dene_eauto_an:
@@ -122,8 +144,8 @@ template:
             {% set z = state_attr('input_datetime.dene_eauto_ende', 'timestamp') or 0 %}
             {% if is_state('input_boolean.dene_eauto_schalten', 'on') %}
             {% if now().timestamp() < a %}Wartet, startet {{ tage[(a | timestamp_local | as_datetime).weekday()] }} {{ (a | timestamp_local | as_datetime).strftime('%H:%M') }}
-            {% elif now().timestamp() < z %}Läuft bis {{ (z | timestamp_local | as_datetime).strftime('%H:%M') }}
-            {% else %}Fertig seit {{ (z | timestamp_local | as_datetime).strftime('%H:%M') }}{% endif %}
+            {% elif now().timestamp() < z %}Läuft bis {{ (z | timestamp_local | as_datetime).strftime('%H:%M') }}, {{ states('input_number.dene_eauto_kwh') | replace('.', ',') }} kWh
+            {% else %}Fertig {{ (z | timestamp_local | as_datetime).strftime('%H:%M') }}, {{ states('input_number.dene_eauto_kwh') | replace('.', ',') }} kWh{% endif %}
             {% else %}Nicht aktiv{% endif %}
   - binary_sensor:
       - name: DENE waschtrockner
@@ -140,8 +162,8 @@ template:
             {% set z = state_attr('input_datetime.dene_waschtrockner_ende', 'timestamp') or 0 %}
             {% if is_state('input_boolean.dene_waschtrockner_schalten', 'on') %}
             {% if now().timestamp() < a %}Wartet, startet {{ tage[(a | timestamp_local | as_datetime).weekday()] }} {{ (a | timestamp_local | as_datetime).strftime('%H:%M') }}
-            {% elif now().timestamp() < z %}Läuft bis {{ (z | timestamp_local | as_datetime).strftime('%H:%M') }}
-            {% else %}Fertig seit {{ (z | timestamp_local | as_datetime).strftime('%H:%M') }}{% endif %}
+            {% elif now().timestamp() < z %}Läuft bis {{ (z | timestamp_local | as_datetime).strftime('%H:%M') }}, {{ states('input_number.dene_waschtrockner_kwh') | replace('.', ',') }} kWh
+            {% else %}Fertig {{ (z | timestamp_local | as_datetime).strftime('%H:%M') }}, {{ states('input_number.dene_waschtrockner_kwh') | replace('.', ',') }} kWh{% endif %}
             {% else %}Nicht aktiv{% endif %}
   - binary_sensor:
       - name: DENE spuelmaschine
@@ -158,8 +180,8 @@ template:
             {% set z = state_attr('input_datetime.dene_spuelmaschine_ende', 'timestamp') or 0 %}
             {% if is_state('input_boolean.dene_spuelmaschine_schalten', 'on') %}
             {% if now().timestamp() < a %}Wartet, startet {{ tage[(a | timestamp_local | as_datetime).weekday()] }} {{ (a | timestamp_local | as_datetime).strftime('%H:%M') }}
-            {% elif now().timestamp() < z %}Läuft bis {{ (z | timestamp_local | as_datetime).strftime('%H:%M') }}
-            {% else %}Fertig seit {{ (z | timestamp_local | as_datetime).strftime('%H:%M') }}{% endif %}
+            {% elif now().timestamp() < z %}Läuft bis {{ (z | timestamp_local | as_datetime).strftime('%H:%M') }}, {{ states('input_number.dene_spuelmaschine_kwh') | replace('.', ',') }} kWh
+            {% else %}Fertig {{ (z | timestamp_local | as_datetime).strftime('%H:%M') }}, {{ states('input_number.dene_spuelmaschine_kwh') | replace('.', ',') }} kWh{% endif %}
             {% else %}Nicht aktiv{% endif %}
 
 command_line:
@@ -207,10 +229,19 @@ automation:
           - input_boolean.dene_waschtrockner_an
           - input_boolean.dene_spuelmaschine_an
     actions:
-      - delay: "00:00:01"
+      - delay: {milliseconds: 300}
       - action: homeassistant.update_entity
         target:
           entity_id: sensor.dene_optimierung
+  - id: dene_viertelstunde
+    alias: DENE zu jeder Viertelstunde vorbereiten
+    triggers:
+      - trigger: time_pattern
+        minutes: "/15"
+        seconds: "2"
+    actions:
+      - action: homeassistant.update_entity
+        target: {entity_id: sensor.dene_optimierung}
   - id: dene_verschiebung_aktivieren
     alias: DENE Verschiebung aktivieren
     description: Hält beim Einschalten die beste Zeit fest. Ohne bekannte Zeit geht der Schalter wieder aus.
@@ -236,6 +267,9 @@ automation:
           - action: input_datetime.set_datetime
             target: {entity_id: "input_datetime.dene_{{ geraet }}_ende"}
             data: {timestamp: "{{ plan.ende }}"}
+          - action: input_number.set_value
+            target: {entity_id: "input_number.dene_{{ geraet }}_kwh"}
+            data: {value: "{{ plan.kwh }}"}
         else:
           - action: input_boolean.turn_off
             target: {entity_id: "{{ trigger.entity_id }}"}

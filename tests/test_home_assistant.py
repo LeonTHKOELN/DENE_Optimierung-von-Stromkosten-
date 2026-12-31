@@ -9,7 +9,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "home_assistant"))
 
 from dene_ha import __main__ as start  # noqa: E402
-from dene_ha import live, plan  # noqa: E402
+from dene_ha import live, modell, plan  # noqa: E402
 from dene_shift.geraete import STANDARD_GERAETE, bester_start, eauto  # noqa: E402
 
 
@@ -50,7 +50,7 @@ def test_fertig_bis_wird_eingehalten(monkeypatch, tmp_path):
 
 
 def test_gleicher_preis_heisst_jetzt(monkeypatch, tmp_path):
-    monkeypatch.setattr(plan, "strompreis", lambda ts, *_: pd.Series(30.0, index=ts).to_numpy())
+    monkeypatch.setattr(modell, "strompreis", lambda ts, *_: pd.Series(30.0, index=ts).to_numpy())
     _quellen(monkeypatch, MORGEN_24)
     assert all(v["jetzt"] and v["ersparnis_eur"] == 0 for v in start.ausgabe([], JETZT, tmp_path)["verbraucher"])
 
@@ -67,8 +67,8 @@ def test_vor_13_uhr_nur_bekannte_preise(monkeypatch, tmp_path):
 def test_ohne_pv_gleich_der_enumeration_im_modell():
     ts = list(range(_unix(2026, 12, 31, 16), MORGEN_24, 900))
     boerse = [10 + 5 * ((i * 7) % 13) / 13 for i in range(len(ts))]
-    preis, ende = plan.strompreis(ts, boerse), (1, time(7, 0))
-    a = _je_name(plan.vergleiche(ts, boerse, None, 31, {"E-Auto": ende, "Spülmaschine": ende}))
+    preis, ende = modell.strompreis(ts, boerse), (1, time(7, 0))
+    a = _je_name(plan.vergleiche(modell.grundlage(ts, boerse, None), 31, {"E-Auto": ende, "Spülmaschine": ende}))
     for name, g in (("E-Auto", eauto(31)), ("Spülmaschine", STANDARD_GERAETE["Spülmaschine"])):
         m = bester_start(preis, g, 0, 60)                      # 16 Uhr bis 7 Uhr = 60 Viertelstunden
         assert a[name]["start"] == ts[m.start_opt]
@@ -102,9 +102,9 @@ def test_stoerung_nutzt_letzten_stand(monkeypatch, tmp_path):
 
 
 def test_stromsteuer_2027_und_vergleichstag():
-    alt, neu = (plan.strompreis([_unix(j, 1, 5, 12, 0)], [10.0])[0] for j in (2026, 2027))
+    alt, neu = (modell.strompreis([_unix(j, 1, 5, 12, 0)], [10.0])[0] for j in (2026, 2027))
     assert alt - neu == pytest.approx(1.95 * 1.19)
-    d = plan.vergleichstag(date(2027, 3, 10))
+    d = modell.vergleichstag(date(2027, 3, 10))
     assert d.weekday() == 2 and abs((d - date(2026, 3, 10)).days) <= 3
 
 
@@ -129,3 +129,24 @@ def test_schalter_variables_netzentgelt(monkeypatch, tmp_path):
     assert unterschied["12:00"] == 0
     assert unterschied["18:00"] == pytest.approx((6.64 - 3.78) * 1.19, abs=0.011)      # Hochtarif
     assert unterschied["02:00"] == pytest.approx((1.13 - 3.78) * 1.19, abs=0.011)      # Niedertarif
+
+
+def test_eauto_profil_wie_im_modell():
+    for km in (5, 31, 46, 100, 250):
+        g = eauto(km)
+        assert plan.eauto_profil(km, 11.0, 18.1) == pytest.approx(list(g.profil_kw))
+
+
+def test_neue_einstellung_ohne_modell(monkeypatch, tmp_path):
+    """Innerhalb einer Viertelstunde wird das Modell nur einmal geladen."""
+    _quellen(monkeypatch, MORGEN_24)
+    start.ausgabe([], JETZT, tmp_path)
+    monkeypatch.setattr(modell, "grundlage", lambda *_: pytest.fail("Modell unnötig geladen"))
+    assert _je_name(start.ausgabe(["km=100"], JETZT + 60, tmp_path))["E-Auto"]["kwh"] == 18.1
+
+
+def test_solaranteil(monkeypatch, tmp_path):
+    _quellen(monkeypatch, MORGEN_24, gti=lambda z: 900.0 if 10 <= z.hour < 15 else 0.0)
+    a = _je_name(start.ausgabe(["spuelmaschine=18:00"], JETZT, tmp_path))["Spülmaschine"]
+    assert a["solar_kwh"] == a["kwh"] == 0.9
+    assert _je_name(start.ausgabe(["spuelmaschine=18:00", "pv=off"], JETZT, tmp_path))["Spülmaschine"]["solar_kwh"] == 0
