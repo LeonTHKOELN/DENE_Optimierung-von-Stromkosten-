@@ -68,10 +68,10 @@ views:
               {% macro eur(x) %}{{ '%.2f' | format(x) | replace('.', ',') }} €{% endmacro %}
               {% if v and v.zeit is defined %}{% if v.jetzt %}
               ## Jetzt starten
-              {% if v.jetzt_eur is defined %}**{{ eur(v.jetzt_eur) }}**, warten bis {{ v.fertig_bis }} bringt nichts{% else %}Geplant mit Speicher, Kosten siehe unten{% endif %}
+              {% if v.jetzt_eur is defined %}**{{ eur(v.jetzt_eur) }}**, warten bis {{ v.fertig_bis }} bringt nichts{% else %}Zusammen mit dem Speicher geplant{% endif %}
               {% else %}
               ## Beste Zeit: {{ v.zeit }}
-              {% if v.beste_eur is defined %}**{{ eur(v.beste_eur) }}** statt {{ eur(v.jetzt_eur) }} jetzt, du sparst **{{ eur(v.ersparnis_eur) }}**{% else %}Geplant mit Speicher, Kosten siehe unten{% endif %}
+              {% if v.beste_eur is defined %}**{{ eur(v.beste_eur) }}** statt {{ eur(v.jetzt_eur) }} jetzt, du sparst **{{ eur(v.ersparnis_eur) }}**{% else %}Zusammen mit dem Speicher geplant{% endif %}
               {% endif %}
               {{ v.kwh | string | replace('.', ',') }} kWh{% if v.solar_kwh is defined and v.solar_kwh %}, davon {{ v.solar_kwh | string | replace('.', ',') }} kWh Solarstrom{% endif %}
               {% endif %}
@@ -119,10 +119,10 @@ views:
               {% macro eur(x) %}{{ '%.2f' | format(x) | replace('.', ',') }} €{% endmacro %}
               {% if v and v.zeit is defined %}{% if v.jetzt %}
               ## Jetzt starten
-              {% if v.jetzt_eur is defined %}**{{ eur(v.jetzt_eur) }}**, warten bis {{ v.fertig_bis }} bringt nichts{% else %}Geplant mit Speicher, Kosten siehe unten{% endif %}
+              {% if v.jetzt_eur is defined %}**{{ eur(v.jetzt_eur) }}**, warten bis {{ v.fertig_bis }} bringt nichts{% else %}Zusammen mit dem Speicher geplant{% endif %}
               {% else %}
               ## Beste Zeit: {{ v.zeit }}
-              {% if v.beste_eur is defined %}**{{ eur(v.beste_eur) }}** statt {{ eur(v.jetzt_eur) }} jetzt, du sparst **{{ eur(v.ersparnis_eur) }}**{% else %}Geplant mit Speicher, Kosten siehe unten{% endif %}
+              {% if v.beste_eur is defined %}**{{ eur(v.beste_eur) }}** statt {{ eur(v.jetzt_eur) }} jetzt, du sparst **{{ eur(v.ersparnis_eur) }}**{% else %}Zusammen mit dem Speicher geplant{% endif %}
               {% endif %}
               {{ v.kwh | string | replace('.', ',') }} kWh{% if v.solar_kwh is defined and v.solar_kwh %}, davon {{ v.solar_kwh | string | replace('.', ',') }} kWh Solarstrom{% endif %}
               {% endif %}
@@ -169,10 +169,10 @@ views:
               {% macro eur(x) %}{{ '%.2f' | format(x) | replace('.', ',') }} €{% endmacro %}
               {% if v and v.zeit is defined %}{% if v.jetzt %}
               ## Jetzt starten
-              {% if v.jetzt_eur is defined %}**{{ eur(v.jetzt_eur) }}**, warten bis {{ v.fertig_bis }} bringt nichts{% else %}Geplant mit Speicher, Kosten siehe unten{% endif %}
+              {% if v.jetzt_eur is defined %}**{{ eur(v.jetzt_eur) }}**, warten bis {{ v.fertig_bis }} bringt nichts{% else %}Zusammen mit dem Speicher geplant{% endif %}
               {% else %}
               ## Beste Zeit: {{ v.zeit }}
-              {% if v.beste_eur is defined %}**{{ eur(v.beste_eur) }}** statt {{ eur(v.jetzt_eur) }} jetzt, du sparst **{{ eur(v.ersparnis_eur) }}**{% else %}Geplant mit Speicher, Kosten siehe unten{% endif %}
+              {% if v.beste_eur is defined %}**{{ eur(v.beste_eur) }}** statt {{ eur(v.jetzt_eur) }} jetzt, du sparst **{{ eur(v.ersparnis_eur) }}**{% else %}Zusammen mit dem Speicher geplant{% endif %}
               {% endif %}
               {{ v.kwh | string | replace('.', ',') }} kWh{% if v.solar_kwh is defined and v.solar_kwh %}, davon {{ v.solar_kwh | string | replace('.', ',') }} kWh Solarstrom{% endif %}
               {% endif %}
@@ -459,17 +459,6 @@ views:
             heading: Batteriespeicher
             heading_style: title
             icon: mdi:home-battery
-          - type: markdown
-            grid_options: {columns: 12}
-            content: |
-              {% set p = state_attr('sensor.dene_optimierung', 'speicher') %}
-              {% macro eur(x) %}{{ '%.2f' | format(x) | replace('.', ',') }} €{% endmacro %}
-              {% if p %}
-              ## {{ 'Du sparst ' ~ eur(p.ersparnis_eur) if p.ersparnis_eur > 0 else 'Warten bringt nichts' }}
-              Ganzer Haushalt bis {{ state_attr('sensor.dene_optimierung', 'bekannt_bis') }}: **{{ eur(p.plan_eur) }}** mit Plan, {{ eur(p.jetzt_eur) }}, wenn alles jetzt startet
-
-              Ladestand jetzt: {{ '%.1f' | format(p.stand[0]) | replace('.', ',') }} kWh, höchstens: {{ '%.1f' | format(p.stand | max) | replace('.', ',') }} von {{ p.kwh | int }} kWh
-              {% else %}Wird gerechnet oder nicht verfügbar. {{ state_attr('sensor.dene_optimierung', 'hinweis') or '' }}{% endif %}
           - type: entities
             grid_options: {columns: 12}
             entities:

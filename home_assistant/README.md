@@ -22,7 +22,7 @@ Programm, gelten nur diese Startzeiten, wie in der Streamlit-App. Sonst entschei
 dabei mit der entgangenen Einspeisevergütung (7,7 ct/kWh, 0 bei negativem Börsenpreis).
 
 **Batteriespeicher:** Mit eingeschaltetem Speicher plant dieselbe Optimierung wie in der Streamlit-App alle Verbraucher gemeinsam.
-Angezeigt werden dann die Kosten des ganzen Haushalts und der Ladestand. Er lädt nur PV-Überschuss, auf Wunsch auch Netzstrom.
+Angezeigt werden dann Laden, Entladen und Ladestand, keine Kosten je Gerät. Er lädt nur PV-Überschuss, auf Wunsch auch Netzstrom.
 Beim ersten Einschalten wird der Ladestand ab Mitternacht nachgerechnet: leerer Speicher um 0 Uhr, danach PV-Überschuss über dem
 Standardlastprofil laden und bei Bedarf entladen (ohne E-Auto). Später folgt er dem jeweils letzten Plan.
 
