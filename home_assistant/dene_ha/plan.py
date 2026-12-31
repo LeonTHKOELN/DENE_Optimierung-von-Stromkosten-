@@ -87,14 +87,9 @@ def sonne(gti: dict[int, float], jetzt: int) -> dict:
             "kw": [round(float(p), 2) for p in pv_leistung([gti[t] for t in zeit])], "ertrag_kwh": ertrag}
 
 
-def frist(jetzt: int, fertig_bis: time, dauer_s: int) -> int:
-    """Nächster Zeitpunkt mit der Uhrzeit ``fertig_bis``, bis zu dem der Verbraucher noch fertig werden kann."""
-    for tage in range(3):
-        d = lokal(jetzt).date() + timedelta(days=tage)
-        ende = int(datetime.combine(d, fertig_bis, tzinfo=ZONE).timestamp())
-        if ende >= jetzt + dauer_s:
-            return ende
-    raise ValueError("Keine passende Uhrzeit gefunden")
+def frist(jetzt: int, tage: int, uhrzeit: time) -> int:
+    """Zeitpunkt „heute“ (``tage`` = 0) oder „morgen“ (1) um ``uhrzeit``."""
+    return int(datetime.combine(lokal(jetzt).date() + timedelta(days=tage), uhrzeit, tzinfo=ZONE).timestamp())
 
 
 def kosten_je_start(preis: np.ndarray, verguetung: np.ndarray, sonne: np.ndarray, profil: np.ndarray, starts: int) -> np.ndarray:
@@ -111,24 +106,30 @@ def zeitraum(a: int, z: int) -> str:
     return f"{TAGE[lokal(a).weekday()]} {lokal(a):%H:%M}–{lokal(z):%H:%M}"
 
 
-def vergleiche(ts: list[int], boerse_ct: list[float], gti: list[float] | None, km: float, fertig: dict[str, time],
+def vergleiche(ts: list[int], boerse_ct: list[float], gti: list[float] | None, km: float, fertig: dict[str, tuple[int, time]],
               modul3: bool = True) -> dict:
-    """Vergleich für die lückenlosen Viertelstunden ``ts``. ``gti=None`` rechnet ohne PV-Anlage."""
+    """Vergleich für die lückenlosen Viertelstunden ``ts``. ``gti=None`` rechnet ohne PV-Anlage.
+
+    ``fertig``: je Verbraucher (0 = heute oder 1 = morgen, Uhrzeit).
+    """
     if len(ts) != len(boerse_ct) or any(b - a != VH for a, b in zip(ts, ts[1:])):
         raise ValueError("Die Börsenpreise haben Lücken")
     preis = strompreis(ts, boerse_ct, modul3)
     verguetung = pv.einspeiseverguetung(pd.Series(boerse_ct, dtype=float)).to_numpy()
     sonne = np.zeros(len(ts)) if gti is None else ueberschuss(ts, gti)
     ende_bekannt, liste = ts[-1] + VH, []
-    for name, bis in fertig.items():
+    for name, (tage, uhrzeit) in fertig.items():
         g = geraete.eauto(km) if name == "E-Auto" else geraete.STANDARD_GERAETE[name]
         dauer = g.dauer_slots * VH
         eintrag = {"name": name, "kwh": round(g.energie_kwh, 1)}
         liste.append(eintrag)
+        soll = frist(ts[0], tage, uhrzeit)
+        if soll < ts[0] + dauer:
+            eintrag["hinweis"] = f"Bis {['heute', 'morgen'][tage]} {uhrzeit:%H:%M} Uhr nicht mehr zu schaffen. Bitte später wählen."
+            continue
         if ts[0] + dauer > ende_bekannt:
             eintrag["hinweis"] = "Dafür sind noch nicht genug Preise bekannt."
             continue
-        soll = frist(ts[0], bis, dauer)
         k = kosten_je_start(preis, verguetung, sonne, np.asarray(g.profil_kw), (min(soll, ende_bekannt) - ts[0] - dauer) // VH + 1)
         s = int(np.argmin(np.round(k, 6)))      # bei Gleichstand der früheste Start
         jetzt_eur, beste_eur = round(k[0] / 100, 2), round(k[s] / 100, 2)

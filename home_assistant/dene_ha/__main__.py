@@ -1,6 +1,6 @@
 """Aufruf durch Home Assistant (``start.sh``). Gibt immer gültiges JSON aus, ``stand`` wird der Zustand des Sensors.
 
-    python3 -m dene_ha km=31 pv=on modul3=on eauto=07:00 waschtrockner=20:00 spuelmaschine=07:00 aus=eauto,spuelmaschine
+    python3 -m dene_ha km=31 pv=on modul3=on eauto=07:00 eauto_tag=Morgen waschtrockner=20:00 aus=eauto,spuelmaschine
 
 ``aus`` nennt abgewählte Verbraucher, sie werden nicht gerechnet.
 """
@@ -16,11 +16,12 @@ from . import live
 from .plan import lokal, sonne, vergleiche
 
 ORDNER = Path(__file__).resolve().parents[2] / "daten" / "cache" / "home_assistant"
-STANDARD = {"km": "31", "pv": "on", "modul3": "on", "eauto": "07:00", "waschtrockner": "20:00", "spuelmaschine": "07:00", "aus": ""}
+STANDARD = {"km": "31", "pv": "on", "modul3": "on", "eauto": "07:00", "waschtrockner": "20:00", "spuelmaschine": "07:00",
+            "eauto_tag": "Morgen", "waschtrockner_tag": "Morgen", "spuelmaschine_tag": "Morgen", "aus": ""}
 NAMEN = {"eauto": "E-Auto", "waschtrockner": "Waschtrockner", "spuelmaschine": "Spülmaschine"}
 
 
-def einstellungen(argumente: list[str]) -> tuple[float, bool, dict[str, time], bool]:
+def einstellungen(argumente: list[str]) -> tuple[float, bool, dict[str, tuple[int, time]], bool]:
     """(km, mit PV, fertig bis je Verbraucher, variables Netzentgelt). Fehlende Werte (Home Assistant startet noch) ersetzt der Standard."""
     w = dict(STANDARD)
     for a in argumente:
@@ -28,7 +29,7 @@ def einstellungen(argumente: list[str]) -> tuple[float, bool, dict[str, time], b
         if name in w and wert not in ("", "unknown", "unavailable"):
             w[name] = wert
     return float(w["km"]), w["pv"] == "on", {
-        name: time.fromisoformat(w[k]) for k, name in NAMEN.items() if k not in w["aus"].split(",")}, w["modul3"] == "on"
+        name: (int(w[f"{k}_tag"] == "Morgen"), time.fromisoformat(w[k])) for k, name in NAMEN.items() if k not in w["aus"].split(",")}, w["modul3"] == "on"
 
 
 def ausgabe(argumente: list[str], jetzt: float, ordner: Path = ORDNER) -> dict:

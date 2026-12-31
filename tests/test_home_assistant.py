@@ -41,9 +41,11 @@ def test_beste_zeit_liegt_in_den_guenstigen_stunden(monkeypatch, tmp_path):
 
 def test_fertig_bis_wird_eingehalten(monkeypatch, tmp_path):
     _quellen(monkeypatch, MORGEN_24, lambda z: 2.0 if 3 <= z.hour < 6 else 15.0)
-    v = _je_name(start.ausgabe(["eauto=23:00:00"], JETZT, tmp_path))["E-Auto"]
+    v = _je_name(start.ausgabe(["eauto=23:00:00", "eauto_tag=Heute"], JETZT, tmp_path))["E-Auto"]
     assert v["ende"] <= _unix(2026, 12, 31, 23) and v["fertig_bis"] == "Do 23:00"
-    v = _je_name(start.ausgabe(["eauto=16:00:00"], JETZT, tmp_path))["E-Auto"]      # heute nicht mehr zu schaffen
+    v = _je_name(start.ausgabe(["eauto=16:00:00", "eauto_tag=Heute"], JETZT, tmp_path))["E-Auto"]
+    assert "zeit" not in v and "heute 16:00 Uhr nicht mehr" in v["hinweis"]
+    v = _je_name(start.ausgabe(["eauto=16:00:00", "eauto_tag=Morgen"], JETZT, tmp_path))["E-Auto"]
     assert v["fertig_bis"] == "Fr 16:00"
 
 
@@ -65,7 +67,7 @@ def test_vor_13_uhr_nur_bekannte_preise(monkeypatch, tmp_path):
 def test_ohne_pv_gleich_der_enumeration_im_modell():
     ts = list(range(_unix(2026, 12, 31, 16), MORGEN_24, 900))
     boerse = [10 + 5 * ((i * 7) % 13) / 13 for i in range(len(ts))]
-    preis, ende = plan.strompreis(ts, boerse), time(7, 0)
+    preis, ende = plan.strompreis(ts, boerse), (1, time(7, 0))
     a = _je_name(plan.vergleiche(ts, boerse, None, 31, {"E-Auto": ende, "Spülmaschine": ende}))
     for name, g in (("E-Auto", eauto(31)), ("Spülmaschine", STANDARD_GERAETE["Spülmaschine"])):
         m = bester_start(preis, g, 0, 60)                      # 16 Uhr bis 7 Uhr = 60 Viertelstunden

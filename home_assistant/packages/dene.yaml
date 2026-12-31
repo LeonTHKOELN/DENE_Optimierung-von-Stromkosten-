@@ -2,19 +2,19 @@
 
 input_datetime:
   dene_eauto_fertig:
-    name: Fertig bis
+    name: bis Uhrzeit
     icon: mdi:clock-end
     has_date: false
     has_time: true
     initial: "07:00"
   dene_waschtrockner_fertig:
-    name: Fertig bis
+    name: bis Uhrzeit
     icon: mdi:clock-end
     has_date: false
     has_time: true
     initial: "20:00"
   dene_spuelmaschine_fertig:
-    name: Fertig bis
+    name: bis Uhrzeit
     icon: mdi:clock-end
     has_date: false
     has_time: true
@@ -44,6 +44,23 @@ input_datetime:
     name: Spülmaschine Ende
     has_date: true
     has_time: true
+
+input_select:
+  dene_eauto_tag:
+    name: Fertig
+    icon: mdi:calendar-end
+    options: ["Heute", "Morgen"]
+    initial: "Morgen"
+  dene_waschtrockner_tag:
+    name: Fertig
+    icon: mdi:calendar-end
+    options: ["Heute", "Morgen"]
+    initial: "Morgen"
+  dene_spuelmaschine_tag:
+    name: Fertig
+    icon: mdi:calendar-end
+    options: ["Heute", "Morgen"]
+    initial: "Morgen"
 
 input_number:
   dene_km:
@@ -155,8 +172,11 @@ command_line:
         pv={{ states('input_boolean.dene_pv') }}
         modul3={{ states('input_boolean.dene_modul3') }}
         eauto={{ states('input_datetime.dene_eauto_fertig') }}
+        eauto_tag={{ states('input_select.dene_eauto_tag') }}
         waschtrockner={{ states('input_datetime.dene_waschtrockner_fertig') }}
+        waschtrockner_tag={{ states('input_select.dene_waschtrockner_tag') }}
         spuelmaschine={{ states('input_datetime.dene_spuelmaschine_fertig') }}
+        spuelmaschine_tag={{ states('input_select.dene_spuelmaschine_tag') }}
         aus={% for g in ['eauto', 'waschtrockner', 'spuelmaschine'] if is_state('input_boolean.dene_' ~ g ~ '_an', 'off') %}{{ g }},{% endfor %}
       command_timeout: 120
       scan_interval: 300
@@ -175,8 +195,11 @@ automation:
       - trigger: state
         entity_id:
           - input_datetime.dene_eauto_fertig
+          - input_select.dene_eauto_tag
           - input_datetime.dene_waschtrockner_fertig
+          - input_select.dene_waschtrockner_tag
           - input_datetime.dene_spuelmaschine_fertig
+          - input_select.dene_spuelmaschine_tag
           - input_number.dene_km
           - input_boolean.dene_pv
           - input_boolean.dene_modul3
