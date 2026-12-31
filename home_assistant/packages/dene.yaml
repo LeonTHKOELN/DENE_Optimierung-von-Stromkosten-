@@ -27,10 +27,23 @@ input_number:
     min: 5
     max: 250
     step: 1
+    mode: box
     initial: 31
     unit_of_measurement: km
 
 input_boolean:
+  dene_eauto_an:
+    name: E-Auto
+    icon: mdi:car-electric
+    initial: true
+  dene_waschtrockner_an:
+    name: Waschtrockner
+    icon: mdi:washing-machine
+    initial: true
+  dene_spuelmaschine_an:
+    name: Spülmaschine
+    icon: mdi:dishwasher
+    initial: true
   dene_pv:
     name: PV-Anlage mitrechnen
     icon: mdi:solar-power
@@ -47,10 +60,11 @@ command_line:
         eauto={{ states('input_datetime.dene_eauto_fertig') }}
         waschtrockner={{ states('input_datetime.dene_waschtrockner_fertig') }}
         spuelmaschine={{ states('input_datetime.dene_spuelmaschine_fertig') }}
+        aus={% for g in ['eauto', 'waschtrockner', 'spuelmaschine'] if is_state('input_boolean.dene_' ~ g ~ '_an', 'off') %}{{ g }},{% endfor %}
       command_timeout: 120
       scan_interval: 300
       value_template: "{{ value_json.stand }}"
-      json_attributes: [hinweis, berechnet, bekannt_bis, preis_jetzt, verbraucher, zeit, preis]
+      json_attributes: [hinweis, berechnet, bekannt_bis, preis_jetzt, verbraucher, zeit, preis, sonne]
 
 shell_command:
   # Im Hintergrund, weil Home Assistant Befehle nach 60 s abbricht
@@ -68,6 +82,9 @@ automation:
           - input_datetime.dene_spuelmaschine_fertig
           - input_number.dene_km
           - input_boolean.dene_pv
+          - input_boolean.dene_eauto_an
+          - input_boolean.dene_waschtrockner_an
+          - input_boolean.dene_spuelmaschine_an
     actions:
       - delay: "00:00:01"
       - action: homeassistant.update_entity

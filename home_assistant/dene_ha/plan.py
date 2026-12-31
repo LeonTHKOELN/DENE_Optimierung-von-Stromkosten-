@@ -66,10 +66,25 @@ def strompreis(ts: list[int], boerse_ct: list[float]) -> np.ndarray:
     return np.where(boerse.index.year == 2027, neu, alt)
 
 
+def pv_leistung(gti: list[float]) -> np.ndarray:
+    """PV-Leistung in kW aus der Einstrahlung auf die Modulfläche (W/m²), wie in ``dene_shift.pv``."""
+    return np.minimum(pv.ANLAGE_KWP * np.asarray(gti, float) / 1000 * pv.WIRKUNGSGRAD, pv.WECHSELRICHTER_KW)
+
+
 def ueberschuss(ts: list[int], gti: list[float]) -> np.ndarray:
     """PV-Leistung minus Haushaltslast in kW, mindestens 0."""
-    pv_kw = np.minimum(pv.ANLAGE_KWP * np.asarray(gti, float) / 1000 * pv.WIRKUNGSGRAD, pv.WECHSELRICHTER_KW)
-    return np.maximum(pv_kw - haushaltslast(ts), 0)
+    return np.maximum(pv_leistung(gti) - haushaltslast(ts), 0)
+
+
+def sonne(gti: dict[int, float], jetzt: int) -> dict:
+    """Vorhersage ab jetzt bis morgen 24 Uhr und Tagesertrag für heute und morgen."""
+    heute = lokal(jetzt).date()
+    tage = {"heute": heute, "morgen": heute + timedelta(days=1)}
+    zeit = [t for t in sorted(gti) if t >= jetzt and lokal(t).date() <= tage["morgen"]]
+    ertrag = {name: round(float(pv_leistung([g for t, g in gti.items() if lokal(t).date() == tag]).sum()) * DT_H, 1)
+              for name, tag in tage.items()}
+    return {"zeit": zeit, "w_m2": [round(gti[t]) for t in zeit],
+            "kw": [round(float(p), 2) for p in pv_leistung([gti[t] for t in zeit])], "ertrag_kwh": ertrag}
 
 
 def frist(jetzt: int, fertig_bis: time, dauer_s: int) -> int:

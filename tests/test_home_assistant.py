@@ -104,3 +104,17 @@ def test_stromsteuer_2027_und_vergleichstag():
     assert alt - neu == pytest.approx(1.95 * 1.19)
     d = plan.vergleichstag(date(2027, 3, 10))
     assert d.weekday() == 2 and abs((d - date(2026, 3, 10)).days) <= 3
+
+
+def test_verbraucher_abwaehlen(monkeypatch, tmp_path):
+    _quellen(monkeypatch, MORGEN_24)
+    assert list(_je_name(start.ausgabe(["aus=eauto,spuelmaschine,"], JETZT, tmp_path))) == ["Waschtrockner"]
+    a = start.ausgabe(["aus=eauto,waschtrockner,spuelmaschine,"], JETZT, tmp_path)
+    assert a["stand"] == "OK" and a["verbraucher"] == [] and a["preis"]
+
+
+def test_sonne_und_ertrag(monkeypatch, tmp_path):
+    _quellen(monkeypatch, MORGEN_24, gti=lambda z: 500.0 if 10 <= z.hour < 14 else 0.0)
+    s = start.ausgabe(["pv=off"], JETZT, tmp_path)["sonne"]          # Diagramm auch ohne PV in der Rechnung
+    assert s["zeit"][0] == _unix(2026, 12, 31, 15, 45) and s["zeit"][-1] == MORGEN_24 - 900 and max(s["w_m2"]) == 500
+    assert s["ertrag_kwh"] == {"heute": pytest.approx(7.2 * 0.5 * 0.84 * 4, abs=0.06), "morgen": pytest.approx(12.1, abs=0.06)}

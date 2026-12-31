@@ -8,6 +8,41 @@ views:
     max_columns: 3
     sections:
       - type: grid
+        column_span: 3
+        cards:
+          - type: tile
+            entity: input_boolean.dene_eauto_an
+            name: E-Auto
+            color: red
+            tap_action: {action: toggle}
+            icon_tap_action: {action: toggle}
+            grid_options: {columns: 6}
+          - type: tile
+            entity: input_boolean.dene_waschtrockner_an
+            name: Waschtrockner
+            color: purple
+            tap_action: {action: toggle}
+            icon_tap_action: {action: toggle}
+            grid_options: {columns: 6}
+          - type: tile
+            entity: input_boolean.dene_spuelmaschine_an
+            name: Spülmaschine
+            color: deep-orange
+            tap_action: {action: toggle}
+            icon_tap_action: {action: toggle}
+            grid_options: {columns: 6}
+          - type: tile
+            entity: input_boolean.dene_pv
+            name: PV mitrechnen
+            color: amber
+            tap_action: {action: toggle}
+            icon_tap_action: {action: toggle}
+            grid_options: {columns: 6}
+      - type: grid
+        visibility:
+          - condition: state
+            entity: input_boolean.dene_eauto_an
+            state: "on"
         cards:
           - type: markdown
             content: |
@@ -28,6 +63,10 @@ views:
               - input_datetime.dene_eauto_fertig
               - input_number.dene_km
       - type: grid
+        visibility:
+          - condition: state
+            entity: input_boolean.dene_waschtrockner_an
+            state: "on"
         cards:
           - type: markdown
             content: |
@@ -47,6 +86,10 @@ views:
             entities:
               - input_datetime.dene_waschtrockner_fertig
       - type: grid
+        visibility:
+          - condition: state
+            entity: input_boolean.dene_spuelmaschine_an
+            state: "on"
         cards:
           - type: markdown
             content: |
@@ -70,10 +113,17 @@ views:
         cards:
           - type: custom:apexcharts-card
             grid_options: {columns: full}
-            header: {show: true, title: "Strompreis (ct/kWh) und beste Zeiten"}
-            graph_span: 48h
-            span: {start: day}
+            header: {show: true, show_states: false, title: "Strompreis (ct/kWh) und beste Zeiten"}
+            graph_span: 36h
+            span: {start: hour}
             now: {show: true, label: jetzt}
+            yaxis: [{min: "~0", decimals: 0}]
+            apex_config:
+              chart: {height: 280px}
+              tooltip:
+                y:
+                  formatter: |
+                    EVAL:function (v) { return v === null || v === undefined ? "–" : v.toFixed(1).replace(".", ",") + " ct/kWh"; }
             all_series_config: {show: {legend_value: false}}
             series:
               - entity: sensor.dene_optimierung
@@ -117,8 +167,45 @@ views:
             grid_options: {columns: full}
             content: |
               {% set s = 'sensor.dene_optimierung' %}
-              {% if states(s) == 'OK' %}Preis jetzt: **{{ state_attr(s, 'preis_jetzt') | string | replace('.', ',') }} ct/kWh**. Preise bekannt bis {{ state_attr(s, 'bekannt_bis') }}, die für morgen kommen gegen 13 Uhr. Stand {{ state_attr(s, 'berechnet') }} Uhr.
+              {% if states(s) == 'OK' %}Preis jetzt: **{{ state_attr(s, 'preis_jetzt') | string | replace('.', ',') }} ct/kWh**. Preise bekannt bis {{ state_attr(s, 'bekannt_bis') }}, neue kommen täglich gegen 13 Uhr. Stand {{ state_attr(s, 'berechnet') }} Uhr.
               {% else %}{{ states(s) }}{% endif %} {{ state_attr(s, 'hinweis') or '' }}
-          - type: entities
-            entities:
-              - input_boolean.dene_pv
+          - type: custom:apexcharts-card
+            grid_options: {columns: full}
+            header: {show: true, show_states: false, title: "Sonneneinstrahlung und PV-Ertrag (Vorhersage)"}
+            graph_span: 36h
+            span: {start: hour}
+            now: {show: true, label: jetzt}
+            yaxis:
+              - {id: sonne, min: 0, max: "~200", decimals: 0, apex_config: {title: {text: "W/m²"}}}
+              - {id: ertrag, min: 0, max: "~1", decimals: 1, opposite: true, apex_config: {title: {text: "kW"}}}
+            apex_config:
+              chart: {height: 280px}
+              tooltip:
+                y:
+                  formatter: |
+                    EVAL:function (v, o) { return v === null || v === undefined ? "–" : o.seriesIndex === 0 ? v.toFixed(0) + " W/m²" : v.toFixed(2).replace(".", ",") + " kW"; }
+            all_series_config: {show: {legend_value: false}}
+            series:
+              - entity: sensor.dene_optimierung
+                name: Einstrahlung auf die Module
+                yaxis_id: sonne
+                type: area
+                curve: smooth
+                stroke_width: 1
+                opacity: 0.3
+                color: "#f5a623"
+                data_generator: |
+                  const s = entity.attributes.sonne; return s ? s.zeit.map((t, i) => [t * 1000, s.w_m2[i]]) : [];
+              - entity: sensor.dene_optimierung
+                name: PV-Leistung
+                yaxis_id: ertrag
+                curve: smooth
+                stroke_width: 2
+                color: "#2e7d32"
+                data_generator: |
+                  const s = entity.attributes.sonne; return s ? s.zeit.map((t, i) => [t * 1000, s.kw[i]]) : [];
+          - type: markdown
+            grid_options: {columns: full}
+            content: |
+              {% set s = state_attr('sensor.dene_optimierung', 'sonne') %}
+              {% if s %}PV-Ertrag der 7,2-kWp-Anlage: heute **{{ s.ertrag_kwh.heute | string | replace('.', ',') }} kWh**, morgen **{{ s.ertrag_kwh.morgen | string | replace('.', ',') }} kWh** (ganzer Tag, laut Vorhersage von Open-Meteo/DWD).{% else %}Keine Wettervorhersage verfügbar.{% endif %}

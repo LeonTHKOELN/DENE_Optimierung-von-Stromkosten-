@@ -1,6 +1,8 @@
 """Aufruf durch Home Assistant (``start.sh``). Gibt immer gültiges JSON aus, ``stand`` wird der Zustand des Sensors.
 
-    python3 -m dene_ha km=31 pv=on eauto=07:00 waschtrockner=20:00 spuelmaschine=07:00
+    python3 -m dene_ha km=31 pv=on eauto=07:00 waschtrockner=20:00 spuelmaschine=07:00 aus=eauto,spuelmaschine
+
+``aus`` nennt abgewählte Verbraucher, sie werden nicht gerechnet.
 """
 from __future__ import annotations
 
@@ -11,10 +13,11 @@ from datetime import time
 from pathlib import Path
 
 from . import live
-from .plan import lokal, vergleiche
+from .plan import lokal, sonne, vergleiche
 
 ORDNER = Path(__file__).resolve().parents[2] / "daten" / "cache" / "home_assistant"
-STANDARD = {"km": "31", "pv": "on", "eauto": "07:00", "waschtrockner": "20:00", "spuelmaschine": "07:00"}
+STANDARD = {"km": "31", "pv": "on", "eauto": "07:00", "waschtrockner": "20:00", "spuelmaschine": "07:00", "aus": ""}
+NAMEN = {"eauto": "E-Auto", "waschtrockner": "Waschtrockner", "spuelmaschine": "Spülmaschine"}
 
 
 def einstellungen(argumente: list[str]) -> tuple[float, bool, dict[str, time]]:
@@ -24,8 +27,8 @@ def einstellungen(argumente: list[str]) -> tuple[float, bool, dict[str, time]]:
         name, _, wert = a.partition("=")
         if name in w and wert not in ("", "unknown", "unavailable"):
             w[name] = wert
-    return float(w["km"]), w["pv"] == "on", {"E-Auto": time.fromisoformat(w["eauto"]), "Waschtrockner": time.fromisoformat(w["waschtrockner"]),
-                                             "Spülmaschine": time.fromisoformat(w["spuelmaschine"])}
+    return float(w["km"]), w["pv"] == "on", {
+        name: time.fromisoformat(w[k]) for k, name in NAMEN.items() if k not in w["aus"].split(",")}
 
 
 def ausgabe(argumente: list[str], jetzt: float, ordner: Path = ORDNER) -> dict:
@@ -38,14 +41,15 @@ def ausgabe(argumente: list[str], jetzt: float, ordner: Path = ORDNER) -> dict:
     ts.pop()                                    # erste Viertelstunde ohne Preis
     if not ts:
         return {"stand": "Keine Börsenpreise", "hinweis": "Energy-Charts liefert gerade keinen Preis für jetzt."}
-    gti, hinweis = None, ""
-    if mit_pv:
-        try:
-            sonne = live.einstrahlung(ordner)
-            gti = [sonne[t] for t in ts]
-        except (OSError, KeyError):
-            hinweis = "Wettervorhersage nicht verfügbar, gerechnet ohne PV."
-    return {"stand": "OK", "hinweis": hinweis, "berechnet": f"{lokal(jetzt):%H:%M}",
+    gti, hinweis, wetter = None, "", None
+    try:
+        werte = live.einstrahlung(ordner)
+        wetter = sonne(werte, start)
+        if mit_pv:
+            gti = [werte[t] for t in ts]
+    except (OSError, KeyError):
+        hinweis = "Wettervorhersage nicht verfügbar" + (", gerechnet ohne PV." if mit_pv else ".")
+    return {"stand": "OK", "hinweis": hinweis, "berechnet": f"{lokal(jetzt):%H:%M}", "sonne": wetter,
             **vergleiche(ts, [preis[t] for t in ts], gti, km, fertig)}
 
 
