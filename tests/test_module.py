@@ -1023,3 +1023,25 @@ def test_app_mit_waermepumpe():
     app.toggle(key="speicher_an").set_value(True)
     app.checkbox(key="dimm_an").set_value(True).run(timeout=200)
     assert not app.exception and any("Wärmepumpe ab 18:00 Uhr für 2 h auf 4,8 kW" in i.value for i in app.info)
+
+
+def test_app_einspeiseverguetung_einstellbar():
+    """Mehr Vergütung senkt die Kosten um Einspeisung x Aufschlag, auch mit Speicher (keine alten Ketten im Zwischenspeicher)."""
+    from datetime import date
+    from dene_shift.pv import einspeiseverguetung
+    assert list(einspeiseverguetung(pd.Series([-0.01, 0.0]), 12.0)) == [0, 12.0]
+    def zahl(m): return float(m.value.split()[0].replace(",", "."))
+    app = _app_mit_geraeten()
+    app.date_input(key="tag").set_value(date(2026, 1, 20))
+    app.toggle(key="pv_an").set_value(True)
+    app.toggle(key="speicher_an").set_value(True).run()
+    werte = []
+    for satz in (0.0, 7.7, 20.0):
+        app.number_input(key="verguetung").set_value(satz).run()
+        assert not app.exception and not app.error
+        werte.append([zahl(m) for m in app.metric[:5]])
+    assert werte[0][0] == werte[1][0] == werte[2][0]                 # ohne PV ohne Wirkung
+    for i in (2, 4):                                                   # optimiert: Festpreis und dynamisch
+        assert werte[0][i] >= werte[1][i] - 0.02 and werte[1][i] >= werte[2][i] - 0.02
+    assert app.metric[0].label == "Festpreis ohne PV und Speicher"
+    assert len([k for k in app.session_state["ketten"]]) >= 6         # je Satz und Tarif eine eigene Kette

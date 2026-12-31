@@ -123,6 +123,9 @@ with st.sidebar:
         aufschlag = st.number_input("Lieferantenaufschlag (ct/kWh netto)", 0.0, 20.0, Tarif().lieferant_aufschlag, 0.1,
                                     key="aufschlag", help="Marge und Vertrieb des Lieferanten. Annahme: 2 ct/kWh netto "
                                                           "(2,38 brutto). Für einen echten Tarif hier anpassen.")
+        verguetung = st.number_input("Einspeisevergütung PV (ct/kWh)", 0.0, 60.0, VERGUETUNG_CT, 0.1, key="verguetung",
+                                     help=f"Standard: {VERGUETUNG_CT:.1f} ct/kWh (Daten-Logbuch). ".replace(".", ",", 1)
+                                          + "Bei negativem Börsenpreis immer 0. Wirkt nur mit PV-Anlage.")
         steuer27 = st.toggle("Stromsteuer 2027 (0,10 statt 2,05 ct/kWh)", value=False, key="steuer27",
                              help="Gesenkter Satz vom 01.01. bis 31.12.2027 (Haushaltsbegleitgesetz 2027). Alle übrigen "
                                   "Preisbestandteile und der Festpreis-Tarif bleiben auf dem Stand 2026.")
@@ -146,7 +149,7 @@ with st.sidebar:
     st.subheader("Anlagen")
     pv_an = st.toggle(f"PV-Anlage ({ANLAGE_KWP:.1f} kWp, Süd, 35°)".replace(".", ","), value=False, key="pv_an",
                       help="Solarstrom deckt zuerst den Verbrauch im Haus, der Überschuss wird eingespeist. Vergütung "
-                           f"{VERGUETUNG_CT:.1f} ct/kWh, bei negativem Börsenpreis 0. Anschaffungskosten sind nicht "
+                           f"{verguetung:.1f} ct/kWh".replace(".", ",") + " (oben bei „Preise anpassen“), bei negativem Börsenpreis 0. Anschaffungskosten sind nicht "
                            "enthalten.")
     speicher = None
     if st.toggle(f"Batteriespeicher ({KAPAZITAET_KWH:g} kWh)", value=False, key="speicher_an",
@@ -232,8 +235,8 @@ if ansicht == "Ganzes Jahr":
         st.session_state["tag"] = st.session_state["tag"]
     optionen = dict(grenze_kw=grenze_kw, eauto_flexibel=eauto_flex, eauto_pmin_kw=pmin_ev, speicher=speicher, waermepumpe=wp)
     if pv_an:
-        optionen |= dict(pv_kw=pv_profil(), verguetung_ct=einspeiseverguetung(boerse))
-    ansicht_jahr.zeige((TARIF, festpreis, basis, grenze_kw, eauto_flex, pv_an, speicher, wp, tuple(geraete)),
+        optionen |= dict(pv_kw=pv_profil(), verguetung_ct=einspeiseverguetung(boerse, verguetung))
+    ansicht_jahr.zeige((TARIF, festpreis, basis, grenze_kw, eauto_flex, pv_an and verguetung, pv_an, speicher, wp, tuple(geraete)),
                        {m3: endkundenpreis(boerse, TARIF, m3)["brutto"] for m3 in (False, True)}, haushalt_kw * faktor,
                        geraete, festpreis, optionen, modul3, FARBEN, dimm_an)
     st.stop()
@@ -267,7 +270,7 @@ if dimm_an:
     deckel = dimm_profil(preis.index[i0:i2], beginn, dimm_h, dimm_kw)
 optionen = dict(grenze_kw=grenze_kw, eauto_flexibel=eauto_flex, eauto_pmin_kw=pmin_ev, steuve_grenze_kw=deckel)
 if pv_an:
-    optionen |= dict(pv_kw=pv_profil(), verguetung_ct=einspeiseverguetung(boerse))
+    optionen |= dict(pv_kw=pv_profil(), verguetung_ct=einspeiseverguetung(boerse, verguetung))
 optionen |= dict(speicher=speicher, waermepumpe=wp)
 aktiv = bool(geraete) or speicher is not None or wp is not None          # es gibt etwas zu planen
 fest_planen = pv_an or wp is not None                  # auch beim Festpreis zählt, wann oder wie viel Strom fließt
@@ -278,7 +281,7 @@ if speicher or wp:                                     # Ladestand und Raumtempe
     reihen = {("dynamisch", TARIF, modul3): preis} | ({("fest", festpreis): festpreis_reihe} if fest_planen else {})
     kette_ab = vorlauf_beginn(pd.Timestamp(tag)) if wp else None
     ablage = st.session_state.setdefault("ketten", {})
-    einstellung = (basis, grenze_kw, eauto_flex, pv_an, speicher, wp, kette_ab, tuple(geraete))
+    einstellung = (basis, grenze_kw, eauto_flex, pv_an and verguetung, pv_an, speicher, wp, kette_ab, tuple(geraete))
     ketten = []
     for tarif_schluessel, reihe in reihen.items():
         schluessel = (*tarif_schluessel, *einstellung)
@@ -542,9 +545,9 @@ if pv_an:
     p[1].metric("Eigenverbrauch direkt" if speicher else "Eigenverbrauch", f"{eigen_kw[heute].sum() / 4:.1f} kWh".replace(".", ","), zusatz if geraete else None,
                 delta_arrow="off", delta_color="off", help=f"{quote:.0%} des PV-Ertrags")
     p[2].metric("Einspeisung vergütet", f"{ueberschuss[heute & verguetet].sum() / 4:.1f} kWh".replace(".", ","),
-                help=f"{VERGUETUNG_CT:.1f} ct/kWh".replace(".", ","))
+                help=f"{verguetung:.1f} ct/kWh".replace(".", ","))
     p[3].metric("Einspeisung ohne Vergütung", f"{ueberschuss[heute & ~verguetet].sum() / 4:.1f} kWh".replace(".", ","),
-                help="Negativer Börsenpreis (§ 51 EEG)")
+                help="Negativer Börsenpreis (§ 51 EEG)" if verguetung else "Vergütung ist auf 0 ct/kWh gestellt")
     if abgeregelt[heute].sum() > 0:
         st.caption("Bei negativem Endpreis regelt die Optimierung die Anlage ab (soweit der Speicher sie nicht nutzt), weil Netzbezug dann bezahlt wird: "
                    + f"{abgeregelt[heute].sum() / 4:.1f} kWh".replace(".", ",") + ".")
@@ -702,7 +705,7 @@ with st.expander("So wird gerechnet"):
   {WECHSELRICHTER_KW:.0f} kW (Open-Meteo 2026). In jeder Viertelstunde gilt: Haushalt + Geräte − PV = Netzbezug − Einspeisung. PV-Strom deckt immer
   zuerst den Verbrauch im Haus. Die Optimierung entscheidet, wann die Geräte laufen, und damit auch, wie viel selbst verbraucht wird.
   Ist sogar der Endpreis negativ, regelt sie die Anlage ab, weil Netzbezug dann bezahlt wird (nur im optimierten Betrieb).
-  Vergütung {VERGUETUNG_CT:.1f} ct/kWh, bei negativem Börsenpreis 0. Der Festpreis wird mit PV ebenfalls optimiert. Anschaffungskosten sind nicht enthalten.
+  Vergütung {verguetung:.1f} ct/kWh, bei negativem Börsenpreis 0. Der Festpreis wird mit PV ebenfalls optimiert. Anschaffungskosten sind nicht enthalten.
 - **Wettervorhersage:** Sie reicht 24 Stunden. Der Rechner plant um 0 Uhr und kennt den PV-Ertrag nur für den gewählten Tag. Für den Folgetag
   erwartet er je Uhrzeit den Durchschnitt der letzten sieben Tage. Mit Speicher wird am nächsten Tag mit dem dann bekannten Wetter neu geplant.
   Die Vorhersage für den gewählten Tag gilt als fehlerfrei, die Ersparnis ist also eher zu hoch.

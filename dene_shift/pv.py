@@ -39,9 +39,9 @@ def pv_leistung() -> pd.Series:
     return pd.Series(np.minimum(kw, WECHSELRICHTER_KW), index=index, name="pv_kw")
 
 
-def einspeiseverguetung(boerse_ct: pd.Series) -> pd.Series:
-    """Vergütung in ct/kWh: fester EEG-Satz, 0 bei negativem Börsenpreis (§ 51 EEG)."""
-    return pd.Series(np.where(boerse_ct < 0, 0.0, VERGUETUNG_CT), index=boerse_ct.index, name="verguetung_ct")
+def einspeiseverguetung(boerse_ct: pd.Series, satz_ct: float = VERGUETUNG_CT) -> pd.Series:
+    """Vergütung in ct/kWh: fester Satz (Standard: Daten-Logbuch), 0 bei negativem Börsenpreis (§ 51 EEG)."""
+    return pd.Series(np.where(boerse_ct < 0, 0.0, satz_ct), index=boerse_ct.index, name="verguetung_ct")
 
 
 def abregeln(pv_kw: np.ndarray, preis_ct: np.ndarray) -> np.ndarray:

@@ -24,7 +24,7 @@ Später genügen `source .venv/bin/activate` und die letzte Zeile. Tests: `pytho
 
 - **Seitenleiste:** oben zwei eingeklappte Bereiche, darunter § 14a Modul 3, PV-Anlage, Batteriespeicher, Wärmepumpe und die steuerbaren Geräte mit
   geplantem Start und „fertig in max. h“ (Flexibilitätsfenster).
-  - „Preise anpassen“: Festpreis, Lieferantenaufschlag, Stromsteuer 2027
+  - „Preise anpassen“: Festpreis, Lieferantenaufschlag, Einspeisevergütung PV, Stromsteuer 2027
   - „Haushalt und Netzanschluss“: Haushaltslast (SFH28 oder H25), Hausanschluss, § 14a-Dimmung
 - **Ansicht „Ganzes Jahr“:** Ersparnis durch Stromtarif, Netzentgelt (Modul 3) und Lastverschiebung über alle Tage mit
   Börsenpreisen, Kosten je Tarif, Ersparnis je Monat und je Gerät. Start über „Jahr berechnen“ (20 Sekunden, mit Speicher 2 bis 3 Minuten).
@@ -77,7 +77,7 @@ In jeder Viertelstunde gilt die Energiebilanz **Haushalt + Geräte − PV = Netz
 
 | Situation | Verwendung des PV-Stroms |
 |---|---|
-| Normalfall | zuerst Verbrauch im Haus, Überschuss ins Netz für 7,7 ct/kWh |
+| Normalfall | zuerst Verbrauch im Haus, Überschuss ins Netz für 7,7 ct/kWh (in der App einstellbar) |
 | Börsenpreis negativ | zuerst Verbrauch im Haus, Überschuss ohne Vergütung ins Netz (§ 51 EEG) |
 | auch Endpreis negativ | optimierter Betrieb: Anlage abgeregelt, weil Netzbezug bezahlt wird |
 
