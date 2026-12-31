@@ -16,7 +16,7 @@ from pathlib import Path
 from . import live
 from .plan import deckung, lastgaenge, lokal, vergleiche
 
-VERSION = 5                                     # bei neuem Inhalt von grundlage.json erhöhen
+VERSION = 6                                     # bei neuem Inhalt von grundlage.json erhöhen
 ORDNER = Path(__file__).resolve().parents[2] / "daten" / "cache" / "home_assistant"
 STANDARD = {"km": "31", "pv": "on", "modul3": "on", "eauto": "07:00", "waschtrockner": "20:00", "spuelmaschine": "07:00",
             "speicher": "off", "speicher_kwh": "10", "netzladen": "off", "eauto_tag": "Morgen", "waschtrockner_tag": "Morgen", "spuelmaschine_tag": "Morgen", "aus": ""}
@@ -86,7 +86,7 @@ def ausgabe(argumente: list[str], jetzt: float, ordner: Path = ORDNER) -> dict:
             hinweis = f"{hinweis} Speicher nicht gerechnet: {type(fehler).__name__}: {fehler}"[:400].strip()
     return {"stand": "OK", "hinweis": hinweis, "berechnet": f"{lokal(jetzt):%H:%M}", "sonne": g["sonne"],
             "deckung": deckung(g, fertig, mit_pv, speicher and speicher["entlaedt"]),
-            "last": lastgaenge(g, erg["verbraucher"], km), "speicher": speicher, **erg}
+            "last": lastgaenge(g, erg["verbraucher"]), "speicher": speicher, **erg}
 
 
 if __name__ == "__main__":

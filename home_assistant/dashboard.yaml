@@ -77,7 +77,7 @@ views:
               {% endif %}
               {% if v and v.pv_reicht is defined %}
 
-              {% if v.pv_reicht %}Solarstrom reicht für das ganze Programm{% elif not v.pv_max_kw %}Bis dahin ist kein Solarstrom übrig{% else %}Solarstrom reicht nicht ganz: höchstens {{ v.pv_max_kw | string | replace('.', ',') }} kW übrig, nötig {{ v.bedarf_kw | string | replace('.', ',') }} kW{% endif %}
+              {% if v.pv_reicht %}Solarstrom reicht für die ganze Ladung{% elif not v.pv_max_kw %}Bis dahin ist kein Solarstrom übrig{% elif v.pv_max_kw >= v.bedarf_kw %}Solarstrom reicht nur für einen Teil der Ladung{% else %}Solarstrom reicht nicht ganz: höchstens {{ v.pv_max_kw | string | replace('.', ',') }} kW übrig, nötig {{ v.bedarf_kw | string | replace('.', ',') }} kW{% endif %}
               {% endif %}
 
               {% if v and v.hinweis is defined and v.hinweis %}_{{ v.hinweis }}_{% endif %}
@@ -242,8 +242,8 @@ views:
                 opacity: 0.4
                 color: "#c62828"
                 data_generator: |
-                  const a = entity.attributes; const v = (a.verbraucher || []).find(x => x.name === "E-Auto");
-                  return v && v.start ? a.zeit.map((t, i) => [t * 1000, t >= v.start && t < v.ende ? a.preis[i] : null]) : [];
+                  const a = entity.attributes; const kw = (a.last || {})["E-Auto"];
+                  return kw ? a.zeit.map((t, i) => [t * 1000, kw[i] > 0 ? a.preis[i] : null]) : [];
               - entity: sensor.dene_optimierung
                 name: Waschtrockner
                 type: area
@@ -324,8 +324,7 @@ views:
           - type: heading
             heading: Lastprofil mit E-Auto und Geräten
             heading_style: title
-          - &lastprofil
-            type: custom:apexcharts-card
+          - type: custom:apexcharts-card
             visibility: *mit_pv
             grid_options: {columns: full}
             header: {show: false}
@@ -333,8 +332,8 @@ views:
             span: {start: hour}
             now: {show: true, label: jetzt}
             # Gestapelt wird hier von Hand (Flächen von hinten nach vorn), weil Balken in älteren Kartenversionen Lücken haben
-            yaxis: [{min: 0, max: "~2", decimals: 1, apex_config: {tickAmount: 4, title: {text: "kW"}}}]
-            apex_config:
+            yaxis: &lastprofil_y [{min: 0, max: "~2", decimals: 1, apex_config: {tickAmount: 4, title: {text: "kW"}}}]
+            apex_config: &lastprofil_a
               chart: {height: 280px}
               legend: {show: true, position: bottom}
               fill: {type: solid, opacity: 1}
@@ -344,7 +343,7 @@ views:
                 y:
                   formatter: |
                     EVAL:function (v, o) { if (v === null || v === undefined) return "–"; const n = o.series && o.series[o.seriesIndex + 1]; const w = o.seriesIndex < 3 && n ? v - n[o.dataPointIndex] : v; return w.toFixed(1).replace(".", ",") + " kW"; }
-            all_series_config: {extend_to: false, curve: stepline, show: {legend_value: false}}
+            all_series_config: &lastprofil_s {extend_to: false, curve: stepline, show: {legend_value: false}}
             series:
               - &l_spuel
                 entity: sensor.dene_optimierung
@@ -390,7 +389,15 @@ views:
                 data_generator: |
                   const a = entity.attributes, d = a.deckung; if (!d) return []; return a.zeit.map((t, i) => [t * 1000, d.pv[i]]);
           # Dasselbe Diagramm ohne PV
-          - <<: *lastprofil
+          - type: custom:apexcharts-card
+            grid_options: {columns: full}
+            header: {show: false}
+            graph_span: 36h
+            span: {start: hour}
+            now: {show: true, label: jetzt}
+            yaxis: *lastprofil_y
+            apex_config: *lastprofil_a
+            all_series_config: *lastprofil_s
             visibility: [{condition: state, entity: input_boolean.dene_pv, state: "off"}]
             series: [*l_spuel, *l_wasch, *l_eauto, *l_grund]
           - type: markdown
@@ -406,8 +413,7 @@ views:
                 conditions:
                   - {condition: state, entity: input_boolean.dene_pv, state: "on"}
                   - {condition: state, entity: input_boolean.dene_speicher, state: "on"}
-          - &deckung
-            type: custom:apexcharts-card
+          - type: custom:apexcharts-card
             visibility: *mit_pv
             grid_options: {columns: full}
             header: {show: false}
@@ -415,8 +421,8 @@ views:
             span: {start: hour}
             now: {show: true, label: jetzt}
             # Gestapelt wird hier von Hand (Flächen von hinten nach vorn), weil Balken in älteren Kartenversionen Lücken haben
-            yaxis: [{min: 0, max: "~1", decimals: 2, apex_config: {tickAmount: 4, title: {text: "kW"}}}]
-            apex_config:
+            yaxis: &deckung_y [{min: 0, max: "~1", decimals: 2, apex_config: {tickAmount: 4, title: {text: "kW"}}}]
+            apex_config: &deckung_a
               chart: {height: 280px}
               legend: {show: true, position: bottom}
               fill: {type: solid, opacity: 1}
@@ -426,7 +432,7 @@ views:
                 y:
                   formatter: |
                     EVAL:function (v, o) { if (v === null || v === undefined) return "–"; const n = o.series && o.series[o.seriesIndex + 1]; const w = o.seriesIndex < 2 && n ? v - n[o.dataPointIndex] : v; return w.toFixed(2).replace(".", ",") + " kW"; }
-            all_series_config: {extend_to: false, curve: stepline, show: {legend_value: false}}
+            all_series_config: &deckung_s {extend_to: false, curve: stepline, show: {legend_value: false}}
             series:
               - &d_netz
                 entity: sensor.dene_optimierung
@@ -462,7 +468,15 @@ views:
                 data_generator: |
                   const a = entity.attributes, d = a.deckung; if (!d) return []; return a.zeit.map((t, i) => [t * 1000, d.pv[i]]);
           # Dasselbe Diagramm ohne PV
-          - <<: *deckung
+          - type: custom:apexcharts-card
+            grid_options: {columns: full}
+            header: {show: false}
+            graph_span: 36h
+            span: {start: hour}
+            now: {show: true, label: jetzt}
+            yaxis: *deckung_y
+            apex_config: *deckung_a
+            all_series_config: *deckung_s
             visibility:
               - {condition: state, entity: input_boolean.dene_pv, state: "off"}
               - {condition: state, entity: input_boolean.dene_speicher, state: "on"}

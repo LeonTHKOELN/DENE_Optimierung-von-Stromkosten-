@@ -69,10 +69,36 @@ def test_ohne_pv_gleich_der_enumeration_im_modell():
     boerse = [10 + 5 * ((i * 7) % 13) / 13 for i in range(len(ts))]
     preis, ende = modell.strompreis(ts, boerse), (1, time(7, 0))
     a = _je_name(plan.vergleiche(modell.grundlage(ts, boerse, None), 31, {"E-Auto": ende, "Spülmaschine": ende}))
-    for name, g in (("E-Auto", eauto(31)), ("Spülmaschine", STANDARD_GERAETE["Spülmaschine"])):
-        m = bester_start(preis, g, 0, 60)                      # 16 Uhr bis 7 Uhr = 60 Viertelstunden
-        assert a[name]["start"] == ts[m.start_opt]
-        assert (a[name]["jetzt_eur"], a[name]["beste_eur"]) == (round(m.kosten_ref_ct / 100, 2), round(m.kosten_opt_ct / 100, 2))
+    v, m = a["Spülmaschine"], bester_start(preis, STANDARD_GERAETE["Spülmaschine"], 0, 60)      # 16 Uhr bis 7 Uhr = 60 Viertelstunden
+    assert v["start"] == ts[m.start_opt]
+    assert (v["jetzt_eur"], v["beste_eur"]) == (round(m.kosten_ref_ct / 100, 2), round(m.kosten_opt_ct / 100, 2))
+    v, m = a["E-Auto"], bester_start(preis, eauto(31), 0, 60)          # aufgeteilt: billigste Viertelstunden, nie teurer als am Stück
+    billig = sorted(preis[:60])[:3]
+    assert v["beste_eur"] == round((11 * (billig[0] + billig[1]) + (31 * 0.181 - 5.5) * 4 * billig[2]) / 4 / 100, 2)
+    assert v["jetzt_eur"] == round(m.kosten_ref_ct / 100, 2) and v["beste_eur"] <= round(m.kosten_opt_ct / 100, 2)
+    an = [(v["start"] - ts[0]) // 900 + i for i, kw in enumerate(v["kw"]) if kw > 0]
+    aus_text = [(v["start"] - ts[0]) // 900 + int(x) + i for x, d in (b.split("+") for b in v["bloecke"].split(",")) for i in range(int(d))]
+    assert an == aus_text and len(an) == 3 and sum(v["kw"]) / 4 == pytest.approx(31 * 0.181, abs=0.01)
+
+
+def test_eauto_aufgeteilt_wie_im_modell(monkeypatch):
+    """Gleiche Kosten wie die Optimierung der Streamlit-App, mit und ohne Solarstrom. Schrittweite: höchstens 0,5 ct Abstand."""
+    pytest.importorskip("highspy")
+    import random
+    import numpy as np
+    from dene_ha import speicher
+    from dene_shift.optimierung import Fenster, optimiere
+    monkeypatch.setattr(speicher.pulp, "PULP_CBC_CMD", speicher._highs)
+    zufall = random.Random(3)
+    for i in range(30):
+        g, n = eauto(zufall.choice([5, 31, 60, 200])), zufall.randint(30, 110)
+        preis = [zufall.uniform(-6 if i % 3 == 0 else 8, 32) for _ in range(n)]
+        sonne = [max(0.0, zufall.choice([0, 3, 6, 12]) * (1 - abs(t % 96 - 40) / 15)) for t in range(n)]
+        kw = plan.lade_geteilt(g.energie_kwh, n, preis, [7.7] * n, sonne, 4.14, 11.0)
+        assert sum(kw) / 4 == pytest.approx(g.energie_kwh) and max(kw) <= 11 + 1e-9 and sum(1e-9 < x < 4.139 for x in kw) <= 1
+        m = optimiere(np.array(preis), [g], [Fenster(0, n)], np.zeros(n), eauto_flexibel=True, eauto_pmin_kw=4.14,
+                      pv_kw=np.array(sonne), verguetung_ct=np.full(n, 7.7)).last_kw["E-Auto"]
+        assert abs(plan.kosten_ct(kw, preis, [7.7] * n, sonne)[0] - plan.kosten_ct(list(m), preis, [7.7] * n, sonne)[0]) < 0.5
 
 
 def test_solarstrom_kostet_nur_die_verguetung(monkeypatch, tmp_path):

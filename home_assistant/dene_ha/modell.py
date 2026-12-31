@@ -71,5 +71,6 @@ def grundlage(ts: list[int], boerse_ct: list[float], gti: dict[int, float] | Non
         "sonne": sonne(gti, ts[0]) if gti else None,
         "bisher": bisher(gti, ts[0]) if gti else None,
         "profile": {n: list(geraete.STANDARD_GERAETE[n].profil_kw) for n in ("Waschtrockner", "Spülmaschine")},
+        "eauto_pmin_kw": geraete.EAUTO_PMIN_3P_KW,
         "eauto": {"kw": geraete.EAUTO_WALLBOX_KW, "kwh_100km": geraete.EAUTO_VERBRAUCH_KWH_100KM},
     }

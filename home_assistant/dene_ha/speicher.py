@@ -7,7 +7,7 @@ Vereinfachungen
     - Der Speicher ist virtuell. Sein Ladestand folgt dem jeweils letzten Plan, beim allerersten Plan wird er
       ab Mitternacht nachgerechnet (``ladestand_heute``).
     - Strom, der am Ende im Speicher bleibt, wird mit dem mittleren Strompreis gutgeschrieben (wie im Modell).
-    - Jeder Verbraucher läuft ohne Pause, das E-Auto lädt mit 11 kW.
+    - Die Geräte laufen ohne Pause. Das E-Auto lädt aufgeteilt mit 4,14 bis 11 kW wie in der Streamlit-App, „jetzt“ am Stück mit 11 kW.
 """
 from __future__ import annotations
 
@@ -23,9 +23,9 @@ from dene_shift.speicher import C_RATE, Speicher, eigenverbrauch
 from dene_shift.geraete import DT_H, Geraet, lastgang
 
 from .live import VH
-from .plan import eauto_profil, restlast, zeitraum
+from .plan import eauto_profil, ladeplan, restlast, zeitraum
 
-VERSION = 3                                     # bei neuem Inhalt von speicher.json erhöhen
+VERSION = 4                                     # bei neuem Inhalt von speicher.json erhöhen
 
 
 def _highs(msg=False, timeLimit=None, gapAbs=None, **_):
@@ -51,7 +51,8 @@ def plane(g: dict, verbraucher: list[dict], km: float, modul3: bool, mit_pv: boo
     cbc, pulp.PULP_CBC_CMD = pulp.PULP_CBC_CMD, _highs
     try:
         erg = optimierung.optimiere(preis, geraete, fenster, grund, pv_kw=pv, verguetung_ct=verguetung, speicher=sp,
-                                    n_plan=n, start_kwh=start_kwh)
+                                    n_plan=n, start_kwh=start_kwh,
+                                    eauto_flexibel=True, eauto_pmin_kw=g["eauto_pmin_kw"])
     finally:
         pulp.PULP_CBC_CMD = cbc
     if erg.status != "Optimal":
@@ -66,9 +67,11 @@ def plane(g: dict, verbraucher: list[dict], km: float, modul3: bool, mit_pv: boo
     sp_jetzt = eigenverbrauch(sp, grund + sum(last_jetzt, np.zeros(n)), pv, n, start_kwh)
     jetzt_eur, plan_eur = kosten(last_jetzt, sp_jetzt, pv), kosten(erg.last_kw.values(), erg.speicher, erg.pv_kw)
     starts = {x.name: int(np.flatnonzero(erg.last_kw[x.name] > 1e-6)[0]) for x in geraete}
+    eauto_kw, sofort = erg.last_kw.get("E-Auto"), False
     plan, last, erzeugung = erg.speicher, sum(erg.last_kw.values(), np.zeros(n)), erg.pv_kw
     if plan_eur >= jetzt_eur:                   # die PV-Regel des Modells kann in Einzelfällen teurer sein: dann jetzt starten
-        starts, plan_eur = dict.fromkeys(starts, 0), jetzt_eur
+        starts, plan_eur, sofort = dict.fromkeys(starts, 0), jetzt_eur, True
+        eauto_kw = next((x for x, y in zip(last_jetzt, geraete) if y.name == "E-Auto"), None)
         plan, last, erzeugung = sp_jetzt, sum(last_jetzt, np.zeros(n)), pv
     aus_pv = np.minimum(plan.laden_kw, np.maximum(erzeugung - grund - last, 0))
 
@@ -78,6 +81,8 @@ def plane(g: dict, verbraucher: list[dict], km: float, modul3: bool, mit_pv: boo
         if v["name"] in starts:
             s, dauer = starts[v["name"]], v["ende"] - v["start"]
             v |= {"jetzt": s == 0, "start": ts[s], "ende": ts[s] + dauer, "zeit": zeitraum(ts[s], ts[s] + dauer)}
+            if v["name"] == "E-Auto":
+                v |= {"jetzt": sofort} | ladeplan(ts, list(eauto_kw))
         neu.append(v)
     return neu, {"kwh": kwh, "jetzt_eur": jetzt_eur, "plan_eur": plan_eur, "ersparnis_eur": round(jetzt_eur - plan_eur, 2),
                  "stand": [round(float(x), 2) for x in plan.ladestand_kwh[:n]],
@@ -99,7 +104,7 @@ def mit_speicher(g: dict, verbraucher: list[dict], ordner: Path, schluessel: lis
     datei, start = ordner / "speicher.json", g["zeit"][0]
     alt = json.loads(datei.read_text(encoding="utf-8")) if datei.exists() else None
     schluessel = json.loads(json.dumps([VERSION, g["erstellt"], kwh, *schluessel]))
-    if alt is not None and alt["schluessel"][0] != VERSION:
+    if alt is not None and alt["schluessel"][0] < 3:      # davor war der Speicher am Anfang leer
         alt = None
     if alt is not None and alt["schluessel"] == schluessel:
         return alt["verbraucher"], alt["speicher"]

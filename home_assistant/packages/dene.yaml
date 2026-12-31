@@ -104,6 +104,12 @@ input_number:
     initial: 10
     unit_of_measurement: kWh
 
+# Lädt das E-Auto in mehreren Abschnitten: „0+3,8+2“ = 3 Viertelstunden ab Start, dann 2 ab der achten
+input_text:
+  dene_eauto_bloecke:
+    name: E-Auto Ladeabschnitte
+    max: 255
+
 input_boolean:
   dene_speicher:
     name: Batteriespeicher
@@ -151,18 +157,30 @@ template:
         unique_id: dene_eauto_virtuell
         icon: mdi:car-electric
         state: >-
-          {{ is_state('input_boolean.dene_eauto_schalten', 'on')
-             and (state_attr('input_datetime.dene_eauto_start', 'timestamp') or 0) <= now().timestamp()
-             < (state_attr('input_datetime.dene_eauto_ende', 'timestamp') or 0) }}
+          {% set a = state_attr('input_datetime.dene_eauto_start', 'timestamp') or 0 %}
+          {% set z = state_attr('input_datetime.dene_eauto_ende', 'timestamp') or 0 %}
+          {% set v = (now().timestamp() - a) / 900 %}
+          {% set b = states('input_text.dene_eauto_bloecke') %}
+          {% set ns = namespace(an='+' not in b) %}
+          {% for x in b.split(',') if '+' in x %}{% set p = x.split('+') %}
+          {% if p[0] | int <= v < p[0] | int + p[1] | int %}{% set ns.an = true %}{% endif %}{% endfor %}
+          {{ is_state('input_boolean.dene_eauto_schalten', 'on') and a <= now().timestamp() < z and ns.an }}
         attributes:
           status: >-
             {% set tage = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'] %}
             {% set a = state_attr('input_datetime.dene_eauto_start', 'timestamp') or 0 %}
             {% set z = state_attr('input_datetime.dene_eauto_ende', 'timestamp') or 0 %}
+            {% set v = (now().timestamp() - a) / 900 %}
+            {% set ns = namespace(bis=none, weiter=none) %}
+            {% for x in states('input_text.dene_eauto_bloecke').split(',') if '+' in x %}{% set p = x.split('+') %}
+            {% if p[0] | int <= v < p[0] | int + p[1] | int %}{% set ns.bis = a + (p[0] | int + p[1] | int) * 900 %}
+            {% elif v < p[0] | int and ns.weiter is none %}{% set ns.weiter = a + p[0] | int * 900 %}{% endif %}{% endfor %}
+            {% set kwh = states('input_number.dene_eauto_kwh') | replace('.', ',') %}
             {% if is_state('input_boolean.dene_eauto_schalten', 'on') %}
             {% if now().timestamp() < a %}Wartet, startet {{ tage[(a | timestamp_local | as_datetime).weekday()] }} {{ (a | timestamp_local | as_datetime).strftime('%H:%M') }}
-            {% elif now().timestamp() < z %}Läuft bis {{ (z | timestamp_local | as_datetime).strftime('%H:%M') }}, {{ states('input_number.dene_eauto_kwh') | replace('.', ',') }} kWh
-            {% else %}Fertig {{ (z | timestamp_local | as_datetime).strftime('%H:%M') }}, {{ states('input_number.dene_eauto_kwh') | replace('.', ',') }} kWh{% endif %}
+            {% elif now().timestamp() >= z %}Fertig {{ (z | timestamp_local | as_datetime).strftime('%H:%M') }}, {{ kwh }} kWh
+            {% elif ns.bis is none and ns.weiter is not none %}Pause, lädt weiter {{ (ns.weiter | timestamp_local | as_datetime).strftime('%H:%M') }}
+            {% else %}Läuft bis {{ ((ns.bis or z) | timestamp_local | as_datetime).strftime('%H:%M') }}, gesamt {{ kwh }} kWh{% endif %}
             {% else %}Nicht aktiv{% endif %}
   - binary_sensor:
       - name: DENE waschtrockner
@@ -293,6 +311,11 @@ automation:
           - action: input_number.set_value
             target: {entity_id: "input_number.dene_{{ geraet }}_kwh"}
             data: {value: "{{ plan.kwh }}"}
+          - if: "{{ plan.bloecke is defined }}"
+            then:
+              - action: input_text.set_value
+                target: {entity_id: input_text.dene_eauto_bloecke}
+                data: {value: "{{ plan.bloecke }}"}
         else:
           - action: input_boolean.turn_off
             target: {entity_id: "{{ trigger.entity_id }}"}
