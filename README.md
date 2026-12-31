@@ -157,7 +157,8 @@ und den Warmwasserspeicher. Beide dienen als Wärmespeicher. Ihr Strom kommt zum
 - **Verkettung:** Ein Tag rechnet einige Sekunden. Die Tagesansicht beginnt deshalb 7 bis 13 Tage vor dem gewählten Tag statt am 01.01., auch
   für den Batteriespeicher. In der Jahresansicht ist jeder Monat eine eigene Kette mit 7 Tagen Vorlauf.
 - **Kühlere Räume:** Die Jahresansicht trennt die Ersparnis: erst Thermostat auf der Untergrenze (19 °C) statt 20,5 °C, dann das Verschieben.
-- **Genauigkeit:** Die Suche endet bei 5 ct Abstand zum Optimum oder nach 5 s. Am Folgetag gelten Mindestleistung und Mindestlaufzeit nur näherungsweise.
+- **Genauigkeit:** Die Suche endet bei 5 ct Abstand zum Optimum oder nach 5 s. Mit Speicher plant das Modell zuerst
+  Geräte und Wärmepumpe und danach den Speicher. Bleiben mehr als 5 ct offen, löst es zusätzlich alles gemeinsam und nimmt den besseren Plan. Am Folgetag gelten Mindestleistung und Mindestlaufzeit nur näherungsweise.
 - **Vereinfachungen:** ein Raum ohne Verzögerung der Fußbodenheizung (Verschieben wird eher überschätzt), COP nur von der Außentemperatur
   abhängig, kein Abtauen, keine Anlaufverluste (Verbrauch eher zu niedrig).
 

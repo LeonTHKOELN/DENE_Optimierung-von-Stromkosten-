@@ -169,28 +169,57 @@ def _netzbilanz(m: pulp.LpProblem, preis: np.ndarray, last_ausdruck: dict[str, l
     return pv_wahl
 
 
-def _in_zwei_schritten(m: pulp.LpProblem, optionen: dict) -> None:
-    """Ersatzweg, wenn das ganze Problem keinen Fahrplan liefert (vereinzelt, z. B. 28.08.2026).
+def _loese(m: pulp.LpProblem, optionen: dict) -> bool:
+    """Zuerst mit Vorverarbeitung (schneller), ohne sie nur, wenn der Fahrplan fehlt oder ungültig ist."""
+    for mehr in (dict(options=[]), dict(options=["preprocess off"])):
+        m.solve(pulp.PULP_CBC_CMD(msg=False, **(optionen | mehr)))
+        if pulp.LpStatus[m.status] == "Optimal" and m.valid(1e-4):
+            return True
+    return False
 
-    Zuerst wird ohne die Regel „immer vollladen“ geplant, wann Geräte, E-Auto und Wärmepumpe laufen. Mit diesen Laufzeiten wird dann
-    der Speicher mit der Regel geplant. Das Ergebnis hält alle Regeln ein, muss aber nicht das günstigste sein.
+
+def _in_zwei_schritten(m: pulp.LpProblem, optionen: dict) -> float | None:
+    """Plant erst Geräte, E-Auto und Wärmepumpe und danach den Speicher.
+
+    Schritt 1 lässt die Regel „immer vollladen“ weg und legt fest, wann alles läuft. Mit diesen Laufzeiten wird in Schritt 2 der
+    Speicher mit der Regel geplant. Das Ergebnis hält alle Regeln ein, muss aber nicht das günstigste sein. Zurück kommt der Abstand
+    zu Schritt 1 in ct: So viel könnte ein besserer Fahrplan höchstens noch sparen. ``None``: kein Fahrplan gefunden.
     """
     regeln = {name: m.constraints.pop(name) for name in list(m.constraints) if name.startswith("Erst_vollladen")}
     fest = [v for v in m.variables() if v.name.startswith("c_") and v.lowBound == 1]
     for var in fest:
         var.lowBound = 0
-    m.solve(pulp.PULP_CBC_CMD(msg=False, **optionen))
+    gefunden = _loese(m, optionen)
     m.constraints.update(regeln)
     for var in fest:
         var.lowBound = 1
-    if pulp.LpStatus[m.status] != "Optimal":
+    if not gefunden:
+        return None
+    schranke = pulp.value(m.objective)
+    laufzeiten = [(v, v.lowBound, v.upBound) for v in m.variables()
+                  if v.cat == pulp.LpInteger and v.name[:2] not in ("x_", "u_", "c_", "a_")]
+    for var, _, _ in laufzeiten:
+        var.lowBound = var.upBound = round(var.value())
+    gefunden = _loese(m, optionen)
+    for var, unten, oben in laufzeiten:
+        var.lowBound, var.upBound = unten, oben
+    return pulp.value(m.objective) - schranke if gefunden else None
+
+
+def _loese_mit_waermepumpe(m: pulp.LpProblem, optionen: dict) -> None:
+    """Speicher und Wärmepumpe: Das ganze Problem ist in 5 s oft nicht gut lösbar, deshalb zuerst in zwei Schritten.
+
+    Bleiben danach mehr als 5 ct offen, wird zusätzlich das ganze Problem gelöst und der bessere Fahrplan genommen.
+    """
+    abstand = _in_zwei_schritten(m, optionen)
+    if abstand is not None and abstand <= optionen["gapAbs"]:
         return
-    for var in m.variables():
-        if var.cat == pulp.LpInteger and var.name[:2] not in ("x_", "u_", "c_", "a_"):
-            var.lowBound = var.upBound = round(var.value())
-    m.solve(pulp.PULP_CBC_CMD(msg=False, **optionen))
-    if pulp.LpStatus[m.status] != "Optimal":
-        m.solve(pulp.PULP_CBC_CMD(msg=False, **(optionen | dict(options=[]))))
+    werte, kosten = {v: v.varValue for v in m.variables()}, pulp.value(m.objective)
+    if not _loese(m, optionen) or (abstand is not None and pulp.value(m.objective) > kosten):
+        if abstand is not None:
+            for var, wert in werte.items():
+                var.varValue = wert
+            m.assignStatus(pulp.LpStatusOptimal)
 
 
 def _starts_mit_pv(starts: list[int], profil_kw: np.ndarray, ueberschuss_kw: np.ndarray) -> list[int]:
@@ -337,13 +366,16 @@ def optimiere(preis_ct: np.ndarray, geraete: list[Geraet], fenster: list[Fenster
         optionen["options"] = ["preprocess off"]
     if waermepumpe is not None:         # 5 ct Abstand zum Optimum genügen, sonst dauert ein Tag bis zu einer Minute
         optionen |= dict(timeLimit=min(zeitlimit_s, 5), gapAbs=5)
-        # Mit Vorverarbeitung halb so lange. Ungültige Fahrpläne werden erkannt und ohne sie neu gerechnet.
-        m.solve(pulp.PULP_CBC_CMD(msg=False, **{k: v for k, v in optionen.items() if k != "options"}))
-    if waermepumpe is None or pulp.LpStatus[m.status] != "Optimal" or not m.valid(1e-4):
-        m.solve(pulp.PULP_CBC_CMD(msg=False, **(optionen | dict(options=["preprocess off"]) if waermepumpe is not None else optionen)))
-    if speicher is not None and pulp.LpStatus[m.status] != "Optimal":
-        # Nach 5 s noch kein Fahrplan oder vom Solver zu Unrecht für unlösbar gehalten
-        _in_zwei_schritten(m, optionen | dict(timeLimit=min(zeitlimit_s, 5), options=["preprocess off"]))
+        optionen.pop("options", None)
+        if speicher is not None:
+            _loese_mit_waermepumpe(m, optionen)
+        else:
+            _loese(m, optionen)
+    else:
+        m.solve(pulp.PULP_CBC_CMD(msg=False, **optionen))
+        if speicher is not None and pulp.LpStatus[m.status] != "Optimal":
+            # Nach 5 s noch kein Fahrplan oder vom Solver zu Unrecht für unlösbar gehalten (vereinzelt, z. B. 28.08.2026)
+            _in_zwei_schritten(m, optionen | dict(timeLimit=min(zeitlimit_s, 5)))
     status = pulp.LpStatus[m.status]
     last_kw, kosten = {}, {}
     betrieb = wp_lesen() if waermepumpe is not None and status == "Optimal" else None

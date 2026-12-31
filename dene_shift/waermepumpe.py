@@ -206,9 +206,13 @@ def variablen(m, a: Auftrag) -> tuple[list, object, Callable]:
     wasser: list = [voll / 2 if a.start.wasser_kwh is None else min(a.start.wasser_kwh, voll)]
     strom, stab, ww, an, strafe = [], [], [], [], []
     k, ua = DT_H / float(P["speicherfaehigkeit_kwh_k"]), float(P["ua_kw_k"])
+    ohne_heizung = raum[0]
     for t in range(n):
         art = pulp.LpBinary if t < a.n_heute else pulp.LpContinuous
         h, w = pulp.LpVariable(f"wp_h_{t}", 0, 1, art), pulp.LpVariable(f"wp_w_{t}", 0, 1, art)
+        ohne_heizung = raum_danach(ohne_heizung, 0, u, t)
+        if ohne_heizung > a.wp.t_max and t >= 2:    # auch ganz ohne Heizung zu warm: Heizen von vornherein ausschließen
+            h.upBound = 0
         q, qw = pulp.LpVariable(f"wp_q_{t}", 0), pulp.LpVariable(f"wp_qw_{t}", 0)
         r = pulp.LpVariable(f"wp_r_{t}", 0)
         zu_kalt, zu_warm, zu_leer = (pulp.LpVariable(f"wp_{s}_{t}", 0) for s in ("kalt", "warm", "leer"))

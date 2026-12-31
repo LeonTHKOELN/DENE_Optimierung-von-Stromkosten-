@@ -971,6 +971,15 @@ def test_wp_heizt_im_billigen_fenster_vor():
     assert e.wp_opt.raum_c[20] > e.wp_opt.raum_c[8] + 0.5                                          # 05:00 wärmer als 02:00 Uhr
 
 
+def test_wp_mit_speicher_heizt_im_sommer_nicht():
+    """Mit PV und Speicher fand der Solver in 5 s nur schlechte Fahrpläne: Am 02.08. heizte er bei 25 °C im Haus mit 23 kWh Heizstab."""
+    from dene_shift.speicher import Speicher
+    k = _wp_kette(("Waschtrockner", "Spülmaschine", "E-Auto"), pd.Timestamp("2026-08-01"), speicher=Speicher())
+    for tag in pd.date_range("2026-08-01", periods=5):
+        b = k.rechne_tag(tag).wp_opt
+        assert b.stab_kw[:96].sum() / 4 < 0.01 and (b.strom_kw - b.ww_kw)[:96].sum() / 4 < 0.01
+
+
 def test_wp_kennt_das_wetter_von_morgen_nicht(monkeypatch):
     from dene_shift import waermepumpe as wp
     tag = pd.Timestamp("2026-03-10")
