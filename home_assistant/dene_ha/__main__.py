@@ -16,21 +16,22 @@ from pathlib import Path
 from . import live
 from .plan import lokal, vergleiche
 
+VERSION = 2                                     # bei neuem Inhalt von grundlage.json erhöhen
 ORDNER = Path(__file__).resolve().parents[2] / "daten" / "cache" / "home_assistant"
 STANDARD = {"km": "31", "pv": "on", "modul3": "on", "eauto": "07:00", "waschtrockner": "20:00", "spuelmaschine": "07:00",
-            "eauto_tag": "Morgen", "waschtrockner_tag": "Morgen", "spuelmaschine_tag": "Morgen", "aus": ""}
+            "haushalt": "SFH28", "eauto_tag": "Morgen", "waschtrockner_tag": "Morgen", "spuelmaschine_tag": "Morgen", "aus": ""}
 NAMEN = {"eauto": "E-Auto", "waschtrockner": "Waschtrockner", "spuelmaschine": "Spülmaschine"}
 
 
-def einstellungen(argumente: list[str]) -> tuple[float, bool, dict[str, tuple[int, time]], bool]:
-    """(km, mit PV, fertig bis je Verbraucher, variables Netzentgelt). Fehlende Werte (Home Assistant startet noch) ersetzt der Standard."""
+def einstellungen(argumente: list[str]) -> tuple[float, bool, dict[str, tuple[int, time]], bool, str]:
+    """(km, mit PV, fertig bis je Verbraucher, variables Netzentgelt, Lastprofil). Fehlende Werte (Home Assistant startet noch) ersetzt der Standard."""
     w = dict(STANDARD)
     for a in argumente:
         name, _, wert = a.partition("=")
         if name in w and wert not in ("", "unknown", "unavailable"):
             w[name] = wert
     return float(w["km"]), w["pv"] == "on", {
-        name: (int(w[f"{k}_tag"] == "Morgen"), time.fromisoformat(w[k])) for k, name in NAMEN.items() if k not in w["aus"].split(",")}, w["modul3"] == "on"
+        name: (int(w[f"{k}_tag"] == "Morgen"), time.fromisoformat(w[k])) for k, name in NAMEN.items() if k not in w["aus"].split(",")}, w["modul3"] == "on", w["haushalt"]
 
 
 def _grundlage(start: int, jetzt: float, ordner: Path) -> dict | None:
@@ -39,7 +40,7 @@ def _grundlage(start: int, jetzt: float, ordner: Path) -> dict | None:
     if datei.exists():
         g = json.loads(datei.read_text(encoding="utf-8"))
         # Ohne Wetterdaten nach 5 Minuten erneut versuchen
-        if g["zeit"][0] == start and (g["sonne"] is not None or jetzt - g["erstellt"] < 300):
+        if g.get("version") == VERSION and g["zeit"][0] == start and (g["sonne"] is not None or jetzt - g["erstellt"] < 300):
             return g
     from .modell import grundlage               # erst hier: pandas zu laden dauert am längsten
     preis, ts = live.boersenpreis(lokal(jetzt).date(), ordner), [start]
@@ -52,7 +53,7 @@ def _grundlage(start: int, jetzt: float, ordner: Path) -> dict | None:
         gti = live.einstrahlung(ordner)
     except (OSError, KeyError):
         gti = None
-    g = {"erstellt": jetzt, **grundlage(ts, [preis[t] for t in ts], gti)}
+    g = {"version": VERSION, "erstellt": jetzt, **grundlage(ts, [preis[t] for t in ts], gti)}
     ordner.mkdir(parents=True, exist_ok=True)
     neu = datei.with_suffix(f".{os.getpid()}.tmp")
     neu.write_text(json.dumps(g), encoding="utf-8")
@@ -61,15 +62,15 @@ def _grundlage(start: int, jetzt: float, ordner: Path) -> dict | None:
 
 
 def ausgabe(argumente: list[str], jetzt: float, ordner: Path = ORDNER) -> dict:
-    km, mit_pv, fertig, modul3 = einstellungen(argumente)
+    km, mit_pv, fertig, modul3, haushalt = einstellungen(argumente)
     g = _grundlage(int(jetzt // live.VH) * live.VH, jetzt, ordner)
     if g is None:
         return {"stand": "Keine Börsenpreise", "hinweis": "Energy-Charts liefert gerade keinen Preis für jetzt."}
     hinweis = ""
-    if g["ueberschuss"] is None:
+    if g["pv"] is None:
         hinweis = "Wettervorhersage nicht verfügbar" + (", gerechnet ohne PV." if mit_pv else ".")
-    return {"stand": "OK", "hinweis": hinweis, "berechnet": f"{lokal(jetzt):%H:%M}", "sonne": g["sonne"],
-            **vergleiche(g, km, fertig, modul3, mit_pv)}
+    return {"stand": "OK", "hinweis": hinweis, "berechnet": f"{lokal(jetzt):%H:%M}", "sonne": g["sonne"], "lastprofil": g["lastprofil"],
+            **vergleiche(g, km, fertig, modul3, mit_pv, haushalt)}
 
 
 if __name__ == "__main__":

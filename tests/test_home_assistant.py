@@ -150,3 +150,23 @@ def test_solaranteil(monkeypatch, tmp_path):
     a = _je_name(start.ausgabe(["spuelmaschine=18:00"], JETZT, tmp_path))["Spülmaschine"]
     assert a["solar_kwh"] == a["kwh"] == 0.9
     assert _je_name(start.ausgabe(["spuelmaschine=18:00", "pv=off"], JETZT, tmp_path))["Spülmaschine"]["solar_kwh"] == 0
+
+
+def test_pv_regel_wie_in_der_app(monkeypatch, tmp_path):
+    """Reicht der Überschuss für das ganze Programm, gewinnt die Sonne auch gegen eine sehr billige Nacht."""
+    preis = lambda z: -8.0 if z.hour < 5 else 15.0                    # Nachtstrom billiger als die Vergütung
+    _quellen(monkeypatch, MORGEN_24, preis, lambda z: 900.0 if 9 <= z.hour < 15 else 0.0)
+    v = _je_name(start.ausgabe(["spuelmaschine=18:00"], JETZT, tmp_path))["Spülmaschine"]
+    assert v["pv_reicht"] and 9 <= plan.lokal(v["start"]).hour < 15
+    _quellen(monkeypatch, MORGEN_24, preis, lambda z: 100.0 if 9 <= z.hour < 15 else 0.0)
+    v = _je_name(start.ausgabe(["spuelmaschine=18:00"], JETZT, tmp_path / "wenig"))["Spülmaschine"]
+    assert not v["pv_reicht"] and plan.lokal(v["start"]).hour < 5 and v["pv_max_kw"] < v["bedarf_kw"]
+
+
+def test_lastprofile(monkeypatch, tmp_path):
+    _quellen(monkeypatch, _unix(2027, 1, 1))                          # Preise nur bis heute 24 Uhr
+    l = start.ausgabe([], JETZT, tmp_path)["lastprofil"]
+    assert l["zeit"][-1] == MORGEN_24 - 900 and len(l["SFH28"]) == len(l["H25"]) == len(l["zeit"])
+    h25 = modell.slp.jahresprofil(2027, modell.haushalt.VERBRAUCH_KWH)["kwh"].loc["2027-01-01"].sum()
+    assert l["morgen_kwh"]["H25"] == pytest.approx(h25, abs=0.06)
+    assert start.ausgabe(["haushalt=H25"], JETZT, tmp_path)["stand"] == "OK"

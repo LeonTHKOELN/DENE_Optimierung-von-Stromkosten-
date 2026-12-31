@@ -16,6 +16,10 @@ Wetter kommen live per API, Tarif, PV-Anlage, Haushaltslast und Geräteprofile a
 (`binary_sensor.dene_eauto`, `…_waschtrockner`, `…_spuelmaschine`) wartet, läuft in dieser Zeit und meldet danach „Fertig“.
 Echte Geräte werden nicht geschaltet. Zum Neuplanen den Schalter aus- und wieder einschalten.
 
+**Verschiebung in die Sonne:** Reicht der PV-Überschuss (PV-Leistung minus Haushaltslast) in jeder Viertelstunde für das ganze
+Programm, gelten nur diese Startzeiten, wie in der Streamlit-App. Sonst entscheidet der niedrigste Preis, Solarstrom zählt
+dabei mit der entgangenen Einspeisevergütung (7,7 ct/kWh, 0 bei negativem Börsenpreis).
+
 ## Einrichtung
 
 Im Add-on „Terminal & SSH“:

@@ -14,7 +14,7 @@ from dene_shift import geraete, haushalt, pv, slp
 from dene_shift.geraete import DT_H
 from dene_shift.tarif import STROMSTEUER_2027, Tarif, endkundenpreis
 
-from .live import VH, ZONE
+from .live import VH, ZONE, tagesbeginn
 from .plan import lokal
 
 
@@ -43,6 +43,12 @@ def haushaltslast(ts: list[int]) -> np.ndarray:
     return np.array([tabelle.get(z, tabelle.get((z[0], z[1] + 1, z[2]))) for z in zeiten], dtype=float)
 
 
+def standardprofil(ts: list[int]) -> np.ndarray:
+    """BDEW-Standardlastprofil H25 in kW je Viertelstunde, skaliert auf den Jahresverbrauch von SFH28."""
+    jahre = [slp.jahresprofil(j, haushalt.VERBRAUCH_KWH)["kw"] for j in sorted({lokal(t).year for t in ts})]
+    return pd.concat(jahre).reindex(pd.to_datetime(ts, unit="s", utc=True).tz_convert(str(ZONE))).to_numpy()
+
+
 def strompreis(ts: list[int], boerse_ct: list[float], modul3: bool = True) -> np.ndarray:
     """Endpreis in ct/kWh brutto, mit variablem Netzentgelt (§ 14a Modul 3) oder festem. Ab 2027 gilt die gesenkte Stromsteuer."""
     boerse = pd.Series(boerse_ct, index=pd.to_datetime(ts, unit="s", utc=True).tz_convert(str(ZONE)), dtype=float)
@@ -54,11 +60,6 @@ def strompreis(ts: list[int], boerse_ct: list[float], modul3: bool = True) -> np
 def pv_leistung(gti: list[float]) -> np.ndarray:
     """PV-Leistung in kW aus der Einstrahlung auf die Modulfläche (W/m²), wie in ``dene_shift.pv``."""
     return np.minimum(pv.ANLAGE_KWP * np.asarray(gti, float) / 1000 * pv.WIRKUNGSGRAD, pv.WECHSELRICHTER_KW)
-
-
-def ueberschuss(ts: list[int], gti: list[float]) -> np.ndarray:
-    """PV-Leistung minus Haushaltslast in kW, mindestens 0."""
-    return np.maximum(pv_leistung(gti) - haushaltslast(ts), 0)
 
 
 def sonne(gti: dict[int, float], jetzt: int) -> dict:
@@ -73,15 +74,23 @@ def sonne(gti: dict[int, float], jetzt: int) -> dict:
 
 
 def grundlage(ts: list[int], boerse_ct: list[float], gti: dict[int, float] | None) -> dict:
-    """Preise mit variablem („on“) und festem („off“) Netzentgelt, PV-Überschuss, Wetter und Geräteprofile."""
+    """Preise mit variablem („on“) und festem („off“) Netzentgelt, PV-Leistung, Haushaltslast, Wetter und Geräteprofile."""
     if len(ts) != len(boerse_ct) or any(b - a != VH for a, b in zip(ts, ts[1:])):
         raise ValueError("Die Börsenpreise haben Lücken")
     pv_da = gti is not None and all(t in gti for t in ts)
+    bis_morgen = list(range(ts[0], tagesbeginn(lokal(ts[0]).date() + timedelta(days=2)), VH))
+    last = {"SFH28": haushaltslast(bis_morgen).tolist(), "H25": standardprofil(bis_morgen).tolist()}
+    morgen = [i for i, t in enumerate(bis_morgen) if lokal(t).date() > lokal(ts[0]).date()]
     return {
         "zeit": ts,
         "preis": {name: strompreis(ts, boerse_ct, modul3).tolist() for name, modul3 in (("on", True), ("off", False))},
         "verguetung": pv.einspeiseverguetung(pd.Series(boerse_ct, dtype=float)).tolist(),
-        "ueberschuss": ueberschuss(ts, [gti[t] for t in ts]).tolist() if pv_da else None,
+        "pv": pv_leistung([gti[t] for t in ts]).tolist() if pv_da else None,
+        "last": last,
+        # Anteil der einzeln gerechneten Geräte am Haushaltsverbrauch, wird wie in der App herausgerechnet
+        "anteil": {n: haushalt.geraete_kwh([n]) / haushalt.VERBRAUCH_KWH for n in ("Waschtrockner", "Spülmaschine")},
+        "lastprofil": {"zeit": bis_morgen, **{n: [round(x, 2) for x in w] for n, w in last.items()},
+                       "morgen_kwh": {n: round(sum(w[i] for i in morgen) * DT_H, 1) for n, w in last.items()}},
         "sonne": sonne(gti, ts[0]) if gti else None,
         "profile": {n: list(geraete.STANDARD_GERAETE[n].profil_kw) for n in ("Waschtrockner", "Spülmaschine")},
         "eauto": {"kw": geraete.EAUTO_WALLBOX_KW, "kwh_100km": geraete.EAUTO_VERBRAUCH_KWH_100KM},

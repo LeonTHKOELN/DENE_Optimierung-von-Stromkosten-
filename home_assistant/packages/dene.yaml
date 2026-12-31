@@ -46,6 +46,11 @@ input_datetime:
     has_time: true
 
 input_select:
+  dene_haushalt:
+    name: Haushaltslast für die Rechnung
+    icon: mdi:home-analytics
+    options: ["SFH28", "H25"]
+    initial: "SFH28"
   dene_eauto_tag:
     name: Fertig
     icon: mdi:calendar-end
@@ -193,6 +198,7 @@ command_line:
         km={{ states('input_number.dene_km') }}
         pv={{ states('input_boolean.dene_pv') }}
         modul3={{ states('input_boolean.dene_modul3') }}
+        haushalt={{ states('input_select.dene_haushalt') }}
         eauto={{ states('input_datetime.dene_eauto_fertig') }}
         eauto_tag={{ states('input_select.dene_eauto_tag') }}
         waschtrockner={{ states('input_datetime.dene_waschtrockner_fertig') }}
@@ -203,7 +209,7 @@ command_line:
       command_timeout: 120
       scan_interval: 300
       value_template: "{{ value_json.stand }}"
-      json_attributes: [hinweis, berechnet, bekannt_bis, preis_jetzt, verbraucher, zeit, preis, sonne]
+      json_attributes: [hinweis, berechnet, bekannt_bis, preis_jetzt, verbraucher, zeit, preis, sonne, lastprofil]
 
 shell_command:
   # Im Hintergrund, weil Home Assistant Befehle nach 60 s abbricht
@@ -225,6 +231,7 @@ automation:
           - input_number.dene_km
           - input_boolean.dene_pv
           - input_boolean.dene_modul3
+          - input_select.dene_haushalt
           - input_boolean.dene_eauto_an
           - input_boolean.dene_waschtrockner_an
           - input_boolean.dene_spuelmaschine_an
