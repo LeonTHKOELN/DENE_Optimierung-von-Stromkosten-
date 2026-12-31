@@ -205,106 +205,6 @@ views:
               - input_datetime.dene_spuelmaschine_fertig
       - type: grid
         column_span: 3
-        visibility:
-          - condition: state
-            entity: input_boolean.dene_speicher
-            state: "on"
-        cards:
-          - type: heading
-            heading: Batteriespeicher
-            heading_style: title
-            icon: mdi:home-battery
-          - type: markdown
-            grid_options: {columns: 12}
-            content: |
-              {% set p = state_attr('sensor.dene_optimierung', 'speicher') %}
-              {% macro eur(x) %}{{ '%.2f' | format(x) | replace('.', ',') }} €{% endmacro %}
-              {% if p %}
-              ## {{ 'Du sparst ' ~ eur(p.ersparnis_eur) if p.ersparnis_eur > 0 else 'Warten bringt nichts' }}
-              Ganzer Haushalt bis {{ state_attr('sensor.dene_optimierung', 'bekannt_bis') }}: **{{ eur(p.plan_eur) }}** mit Plan, {{ eur(p.jetzt_eur) }}, wenn alles jetzt startet
-
-              Ladestand jetzt: {{ '%.1f' | format(p.stand[0]) | replace('.', ',') }} kWh, höchstens: {{ '%.1f' | format(p.stand | max) | replace('.', ',') }} von {{ p.kwh | int }} kWh
-              {% else %}Wird gerechnet oder nicht verfügbar. {{ state_attr('sensor.dene_optimierung', 'hinweis') or '' }}{% endif %}
-          - type: entities
-            grid_options: {columns: 12}
-            entities:
-              - input_number.dene_speicher_kwh
-              - input_boolean.dene_netzladen
-          - type: custom:apexcharts-card
-            grid_options: {columns: full}
-            header: {show: false}
-            graph_span: 36h
-            span: {start: hour}
-            now: {show: true, label: jetzt}
-            # Gestapelt wird hier von Hand (Flächen von hinten nach vorn), weil Balken in älteren Kartenversionen Lücken haben
-            yaxis:
-              - {id: leistung, min: "~-5", max: "~5", decimals: 1, apex_config: {tickAmount: 4, title: {text: "Leistung in kW"}}}
-              - id: stand
-                min: "~-10"
-                max: "~10"
-                opposite: true
-                apex_config:
-                  tickAmount: 4
-                  title: {text: "Ladestand in kWh"}
-                  labels:
-                    formatter: |
-                      EVAL:function (v) { return v < 0 ? "" : v.toFixed(0); }
-            apex_config:
-              chart: {height: 280px}
-              legend: {show: true, position: bottom}
-              fill: {type: solid, opacity: 1}
-              xaxis:
-                labels: {datetimeFormatter: {day: "dd.MM.", hour: "HH:mm"}}
-              tooltip:
-                y:
-                  formatter: |
-                    EVAL:function (v, o) { if (v === null || v === undefined) return "–"; const n = o.series && o.series[1]; const w = o.seriesIndex === 0 && n ? v - n[o.dataPointIndex] : v; return Math.abs(w).toFixed(1).replace(".", ",") + (o.seriesIndex === 3 ? " kWh" : " kW"); }
-            all_series_config: {extend_to: false, curve: stepline, show: {legend_value: false}}
-            series:
-              - entity: sensor.dene_optimierung
-                name: Lädt aus dem Netz
-                type: area
-                yaxis_id: leistung
-                stroke_width: 0
-                opacity: 1
-                color: "#78909c"
-                data_generator: |
-                  const a = entity.attributes, p = a.speicher; if (!p) return []; return a.zeit.map((t, i) => [t * 1000, p.laedt_pv[i] + p.laedt_netz[i]]);
-              - entity: sensor.dene_optimierung
-                name: Lädt aus PV
-                type: area
-                yaxis_id: leistung
-                stroke_width: 0
-                opacity: 1
-                color: "#f9a825"
-                data_generator: |
-                  const a = entity.attributes, p = a.speicher; if (!p) return []; return a.zeit.map((t, i) => [t * 1000, p.laedt_pv[i]]);
-              - entity: sensor.dene_optimierung
-                name: Entlädt ins Haus
-                type: area
-                yaxis_id: leistung
-                stroke_width: 0
-                opacity: 1
-                color: "#00897b"
-                data_generator: |
-                  const a = entity.attributes, p = a.speicher; if (!p) return []; return a.zeit.map((t, i) => [t * 1000, -p.entlaedt[i]]);
-              - entity: sensor.dene_optimierung
-                name: Ladestand
-                type: line
-                yaxis_id: stand
-                curve: straight
-                stroke_width: 3
-                color: "#263238"
-                data_generator: |
-                  const a = entity.attributes, p = a.speicher; if (!p) return []; return a.zeit.map((t, i) => [t * 1000, p.stand[i]]);
-          - type: markdown
-            text_only: true
-            grid_options: {columns: full}
-            content: |
-              {% set p = state_attr('sensor.dene_optimierung', 'speicher') %}
-              {% if p %}Über null lädt der Speicher, unter null versorgt er das Haus. Geladen: {{ p.kwh_pv | string | replace('.', ',') }} kWh aus PV, {{ p.kwh_netz | string | replace('.', ',') }} kWh aus dem Netz. Entladen: {{ p.kwh_haus | string | replace('.', ',') }} kWh.{% endif %}
-      - type: grid
-        column_span: 3
         cards:
           - type: heading
             heading: Strompreis und beste Zeiten
@@ -548,3 +448,103 @@ views:
               {% if d %}{% for tag, x in d.kwh.items() %}{{ 'Heute noch' if tag == 'heute' else 'Morgen' }}: Grundlast **{{ k(x.last) }}**, davon {{ k(x.solar) }} Solar, {{ k(x.speicher) }} Speicher, {{ k(x.netz) }} Netz. {% endfor %}
 
               Grundlast: BDEW-Standardlastprofil H25 für den jeweiligen Monat, ohne E-Auto und ohne die oben gewählten Geräte.{% endif %}
+      - type: grid
+        column_span: 3
+        visibility:
+          - condition: state
+            entity: input_boolean.dene_speicher
+            state: "on"
+        cards:
+          - type: heading
+            heading: Batteriespeicher
+            heading_style: title
+            icon: mdi:home-battery
+          - type: markdown
+            grid_options: {columns: 12}
+            content: |
+              {% set p = state_attr('sensor.dene_optimierung', 'speicher') %}
+              {% macro eur(x) %}{{ '%.2f' | format(x) | replace('.', ',') }} €{% endmacro %}
+              {% if p %}
+              ## {{ 'Du sparst ' ~ eur(p.ersparnis_eur) if p.ersparnis_eur > 0 else 'Warten bringt nichts' }}
+              Ganzer Haushalt bis {{ state_attr('sensor.dene_optimierung', 'bekannt_bis') }}: **{{ eur(p.plan_eur) }}** mit Plan, {{ eur(p.jetzt_eur) }}, wenn alles jetzt startet
+
+              Ladestand jetzt: {{ '%.1f' | format(p.stand[0]) | replace('.', ',') }} kWh, höchstens: {{ '%.1f' | format(p.stand | max) | replace('.', ',') }} von {{ p.kwh | int }} kWh
+              {% else %}Wird gerechnet oder nicht verfügbar. {{ state_attr('sensor.dene_optimierung', 'hinweis') or '' }}{% endif %}
+          - type: entities
+            grid_options: {columns: 12}
+            entities:
+              - input_number.dene_speicher_kwh
+              - input_boolean.dene_netzladen
+          - type: custom:apexcharts-card
+            grid_options: {columns: full}
+            header: {show: false}
+            graph_span: 36h
+            span: {start: hour}
+            now: {show: true, label: jetzt}
+            # Gestapelt wird hier von Hand (Flächen von hinten nach vorn), weil Balken in älteren Kartenversionen Lücken haben
+            yaxis:
+              - {id: leistung, min: "~-5", max: "~5", decimals: 1, apex_config: {tickAmount: 4, title: {text: "Leistung in kW"}}}
+              - id: stand
+                min: "~-10"
+                max: "~10"
+                opposite: true
+                apex_config:
+                  tickAmount: 4
+                  title: {text: "Ladestand in kWh"}
+                  labels:
+                    formatter: |
+                      EVAL:function (v) { return v < 0 ? "" : v.toFixed(0); }
+            apex_config:
+              chart: {height: 280px}
+              legend: {show: true, position: bottom}
+              fill: {type: solid, opacity: 1}
+              xaxis:
+                labels: {datetimeFormatter: {day: "dd.MM.", hour: "HH:mm"}}
+              tooltip:
+                y:
+                  formatter: |
+                    EVAL:function (v, o) { if (v === null || v === undefined) return "–"; const n = o.series && o.series[1]; const w = o.seriesIndex === 0 && n ? v - n[o.dataPointIndex] : v; return Math.abs(w).toFixed(1).replace(".", ",") + (o.seriesIndex === 3 ? " kWh" : " kW"); }
+            all_series_config: {extend_to: false, curve: stepline, show: {legend_value: false}}
+            series:
+              - entity: sensor.dene_optimierung
+                name: Lädt aus dem Netz
+                type: area
+                yaxis_id: leistung
+                stroke_width: 0
+                opacity: 1
+                color: "#78909c"
+                data_generator: |
+                  const a = entity.attributes, p = a.speicher; if (!p) return []; return a.zeit.map((t, i) => [t * 1000, p.laedt_pv[i] + p.laedt_netz[i]]);
+              - entity: sensor.dene_optimierung
+                name: Lädt aus PV
+                type: area
+                yaxis_id: leistung
+                stroke_width: 0
+                opacity: 1
+                color: "#f9a825"
+                data_generator: |
+                  const a = entity.attributes, p = a.speicher; if (!p) return []; return a.zeit.map((t, i) => [t * 1000, p.laedt_pv[i]]);
+              - entity: sensor.dene_optimierung
+                name: Entlädt ins Haus
+                type: area
+                yaxis_id: leistung
+                stroke_width: 0
+                opacity: 1
+                color: "#00897b"
+                data_generator: |
+                  const a = entity.attributes, p = a.speicher; if (!p) return []; return a.zeit.map((t, i) => [t * 1000, -p.entlaedt[i]]);
+              - entity: sensor.dene_optimierung
+                name: Ladestand
+                type: line
+                yaxis_id: stand
+                curve: straight
+                stroke_width: 3
+                color: "#263238"
+                data_generator: |
+                  const a = entity.attributes, p = a.speicher; if (!p) return []; return a.zeit.map((t, i) => [t * 1000, p.stand[i]]);
+          - type: markdown
+            text_only: true
+            grid_options: {columns: full}
+            content: |
+              {% set p = state_attr('sensor.dene_optimierung', 'speicher') %}
+              {% if p %}Über null lädt der Speicher, unter null versorgt er das Haus. Geladen: {{ p.kwh_pv | string | replace('.', ',') }} kWh aus PV, {{ p.kwh_netz | string | replace('.', ',') }} kWh aus dem Netz. Entladen: {{ p.kwh_haus | string | replace('.', ',') }} kWh.{% endif %}
