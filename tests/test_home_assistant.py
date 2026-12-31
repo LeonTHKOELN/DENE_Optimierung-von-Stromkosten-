@@ -170,3 +170,62 @@ def test_lastprofile(monkeypatch, tmp_path):
     h25 = modell.slp.jahresprofil(2027, modell.haushalt.VERBRAUCH_KWH)["kwh"].loc["2027-01-01"].sum()
     assert l["morgen_kwh"]["H25"] == pytest.approx(h25, abs=0.06)
     assert start.ausgabe(["haushalt=H25"], JETZT, tmp_path)["stand"] == "OK"
+
+
+SPEICHER = ["speicher=on", "eauto=18:00", "spuelmaschine=18:00"]
+
+
+@pytest.mark.parametrize("netz", ["off", "on"])
+def test_speicher_plan(monkeypatch, tmp_path, netz):
+    pytest.importorskip("highspy")
+    _quellen(monkeypatch, MORGEN_24, lambda z: 1.0 if z.hour < 5 else 20.0 if z.hour >= 17 else 10.0,
+             lambda z: 700.0 if 9 <= z.hour < 14 and netz == "off" else 0.0)      # Netzladen an einem trüben Tag
+    a = start.ausgabe([*SPEICHER, f"netzladen={netz}"], JETZT, tmp_path)
+    s = a["speicher"]
+    assert a["stand"] == "OK" and a["hinweis"] == "" and s["ersparnis_eur"] > 0
+    assert len(s["stand"]) == len(a["zeit"]) and min(s["stand"]) >= -0.001 and max(s["stand"]) <= 10.001
+    nachts = max(x for t, x in zip(a["zeit"], s["stand"]) if plan.lokal(t).hour == 5)
+    assert nachts > 1 if netz == "on" else nachts < 0.01              # nur mit Netzladen nachts gefüllt
+    for v in a["verbraucher"]:
+        assert v["ende"] <= v["spaetestens"] and "beste_eur" not in v
+
+
+def test_speicher_und_cbc_gleich_gut(monkeypatch, tmp_path):
+    pytest.importorskip("highspy")
+    from dene_ha import speicher
+    _quellen(monkeypatch, MORGEN_24, lambda z: 5.0 + z.hour % 7, lambda z: 500.0 if 9 <= z.hour < 14 else 0.0)
+    a = start.ausgabe(SPEICHER, JETZT, tmp_path / "a")["speicher"]
+    monkeypatch.setattr(speicher, "_highs", speicher.pulp.PULP_CBC_CMD)
+    b = start.ausgabe(SPEICHER, JETZT, tmp_path / "b")["speicher"]
+    assert a["plan_eur"] == pytest.approx(b["plan_eur"], abs=0.011)
+
+
+def test_speicher_ladestand_laeuft_weiter(monkeypatch, tmp_path):
+    pytest.importorskip("highspy")
+    from dene_ha import speicher
+    _quellen(monkeypatch, MORGEN_24, gti=lambda z: 700.0 if 9 <= z.hour < 14 else 0.0)
+    a = start.ausgabe(SPEICHER, JETZT, tmp_path)
+    mittag = _unix(2027, 1, 1, 13)
+    b = start.ausgabe(SPEICHER, mittag, tmp_path)
+    assert b["speicher"]["stand"][0] == pytest.approx(a["speicher"]["stand"][a["zeit"].index(mittag)], abs=0.011) and b["speicher"]["stand"][0] > 0
+    monkeypatch.setattr(speicher, "plane", lambda *_, **__: 1 / 0)
+    assert start.ausgabe(SPEICHER, mittag + 60, tmp_path)["speicher"] == b["speicher"]      # nicht neu gerechnet
+    c = start.ausgabe([*SPEICHER, "km=50"], mittag + 60, tmp_path)     # Fehler im Speicher: Zeiten ohne Speicher bleiben
+    assert c["speicher"] is None and "nicht gerechnet" in c["hinweis"] and "beste_eur" in c["verbraucher"][0]
+
+
+def test_karten_auch_bei_fehlenden_werten(monkeypatch, tmp_path):
+    """Home Assistant bricht bei nicht vorhandenen Werten ab, die Karte bliebe leer."""
+    jinja2, yaml = pytest.importorskip("jinja2"), pytest.importorskip("yaml")
+    pytest.importorskip("highspy")
+    ansicht = yaml.safe_load((Path(start.__file__).parents[1] / "dashboard.yaml").read_text(encoding="utf-8"))["views"][0]
+    texte = [k["content"] for x in ansicht["sections"] for k in x["cards"] if k["type"] == "markdown"]
+    umgebung = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    _quellen(monkeypatch, MORGEN_24, lambda z: 2.0 if z.hour < 5 else 15.0)
+    for i, argumente in enumerate(([], SPEICHER, ["pv=off"], ["eauto_tag=Heute"], ["aus=eauto,waschtrockner,spuelmaschine"])):
+        a = start.ausgabe(argumente, JETZT, tmp_path / str(i))
+        texte_neu = [umgebung.from_string(x).render(states=lambda e: a["stand"], state_attr=lambda e, n: a.get(n), is_state=lambda *_: True)
+                     for x in texte]
+        assert ("Beste Zeit" in texte_neu[0]) == (i < 3)
+    for x in texte:                                                    # Sensor hat noch keine Werte
+        umgebung.from_string(x).render(states=lambda e: "unknown", state_attr=lambda e, n: None, is_state=lambda *_: False)

@@ -13,7 +13,7 @@ Wäre der Start in der Sonne teurer als sofort, entscheidet der Preis.
 
 Vereinfachungen
     - Jeder Verbraucher wird für sich betrachtet und läuft ohne Pause. Zwei Verbraucher können denselben PV-Überschuss einplanen.
-    - Ohne Batteriespeicher und Wärmepumpe. Beides rechnet die Streamlit-App.
+    - Ohne Batteriespeicher (den rechnet ``speicher.py``) und ohne Wärmepumpe (nur in der Streamlit-App).
     - Haushaltslast: gemessenes Profil SFH28 eines passenden Tages oder Standardlastprofil H25, keine Vorhersage.
     - Tarif 2026, Netzentgelt variabel (§ 14a Modul 3) oder fest, ohne Grundpreis und Modul-1-Rabatt, ab 01.01.2027 mit gesenkter Stromsteuer. Netzentgelte und Umlagen 2027 fehlen noch.
 """
@@ -96,6 +96,7 @@ def vergleiche(g: dict, km: float, fertig: dict[str, tuple[int, time]], modul3: 
         eintrag |= {"jetzt_eur": jetzt_eur, "beste_eur": beste_eur, "ersparnis_eur": round(jetzt_eur - beste_eur, 2),
                     "solar_kwh": round(lauf(s, profil, preis, g["verguetung"], ueberschuss)[1], 1),
                     "jetzt": s == 0, "zeit": zeitraum(ts[s], ts[s] + dauer), "start": ts[s], "ende": ts[s] + dauer,
+                    "spaetestens": min(soll, ende_bekannt),
                     "fertig_bis": f"{TAGE[lokal(soll).weekday()]} {lokal(soll):%H:%M}",
                     "hinweis": "Bis dahin sind noch nicht alle Preise bekannt." if soll > ende_bekannt else ""}
     return {"bekannt_bis": f"{TAGE[lokal(ts[-1]).weekday()]} 24:00" if lokal(ende_bekannt).hour == 0 else zeitraum(ts[-1], ende_bekannt)[:-6],

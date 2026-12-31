@@ -45,6 +45,13 @@ views:
             tap_action: {action: toggle}
             icon_tap_action: {action: toggle}
             grid_options: {columns: 6}
+          - type: tile
+            entity: input_boolean.dene_speicher
+            name: Batteriespeicher
+            color: teal
+            tap_action: {action: toggle}
+            icon_tap_action: {action: toggle}
+            grid_options: {columns: 6}
       - type: grid
         visibility:
           - condition: state
@@ -57,23 +64,23 @@ views:
             icon: mdi:car-electric
           - type: markdown
             content: |
-              {% set v = (state_attr('sensor.dene_optimierung', 'verbraucher') or []) | selectattr('name', 'eq', 'E-Auto') | list | first %}
+              {% set v = (state_attr('sensor.dene_optimierung', 'verbraucher') or []) | selectattr('name', 'eq', 'E-Auto') | list | first | default(none) %}
               {% macro eur(x) %}{{ '%.2f' | format(x) | replace('.', ',') }} €{% endmacro %}
               {% if v and v.zeit is defined %}{% if v.jetzt %}
               ## Jetzt starten
-              **{{ eur(v.jetzt_eur) }}**, warten bis {{ v.fertig_bis }} bringt nichts
+              {% if v.jetzt_eur is defined %}**{{ eur(v.jetzt_eur) }}**, warten bis {{ v.fertig_bis }} bringt nichts{% else %}Geplant mit Speicher, Kosten siehe unten{% endif %}
               {% else %}
               ## Beste Zeit: {{ v.zeit }}
-              **{{ eur(v.beste_eur) }}** statt {{ eur(v.jetzt_eur) }} jetzt, du sparst **{{ eur(v.ersparnis_eur) }}**
+              {% if v.beste_eur is defined %}**{{ eur(v.beste_eur) }}** statt {{ eur(v.jetzt_eur) }} jetzt, du sparst **{{ eur(v.ersparnis_eur) }}**{% else %}Geplant mit Speicher, Kosten siehe unten{% endif %}
               {% endif %}
-              {{ v.kwh | string | replace('.', ',') }} kWh{% if v.solar_kwh %}, davon {{ v.solar_kwh | string | replace('.', ',') }} kWh Solarstrom{% endif %}
+              {{ v.kwh | string | replace('.', ',') }} kWh{% if v.solar_kwh is defined and v.solar_kwh %}, davon {{ v.solar_kwh | string | replace('.', ',') }} kWh Solarstrom{% endif %}
               {% endif %}
               {% if v and v.pv_reicht is defined %}
 
               {% if v.pv_reicht %}Solarstrom reicht für das ganze Programm{% elif not v.pv_max_kw %}Bis dahin ist kein Solarstrom übrig{% else %}Solarstrom reicht nicht ganz: höchstens {{ v.pv_max_kw | string | replace('.', ',') }} kW übrig, nötig {{ v.bedarf_kw | string | replace('.', ',') }} kW{% endif %}
               {% endif %}
 
-              {% if v and v.hinweis %}_{{ v.hinweis }}_{% endif %}
+              {% if v and v.hinweis is defined and v.hinweis %}_{{ v.hinweis }}_{% endif %}
           - type: tile
             entity: input_boolean.dene_eauto_schalten
             name: Verschiebung aktivieren
@@ -108,23 +115,23 @@ views:
             icon: mdi:washing-machine
           - type: markdown
             content: |
-              {% set v = (state_attr('sensor.dene_optimierung', 'verbraucher') or []) | selectattr('name', 'eq', 'Waschtrockner') | list | first %}
+              {% set v = (state_attr('sensor.dene_optimierung', 'verbraucher') or []) | selectattr('name', 'eq', 'Waschtrockner') | list | first | default(none) %}
               {% macro eur(x) %}{{ '%.2f' | format(x) | replace('.', ',') }} €{% endmacro %}
               {% if v and v.zeit is defined %}{% if v.jetzt %}
               ## Jetzt starten
-              **{{ eur(v.jetzt_eur) }}**, warten bis {{ v.fertig_bis }} bringt nichts
+              {% if v.jetzt_eur is defined %}**{{ eur(v.jetzt_eur) }}**, warten bis {{ v.fertig_bis }} bringt nichts{% else %}Geplant mit Speicher, Kosten siehe unten{% endif %}
               {% else %}
               ## Beste Zeit: {{ v.zeit }}
-              **{{ eur(v.beste_eur) }}** statt {{ eur(v.jetzt_eur) }} jetzt, du sparst **{{ eur(v.ersparnis_eur) }}**
+              {% if v.beste_eur is defined %}**{{ eur(v.beste_eur) }}** statt {{ eur(v.jetzt_eur) }} jetzt, du sparst **{{ eur(v.ersparnis_eur) }}**{% else %}Geplant mit Speicher, Kosten siehe unten{% endif %}
               {% endif %}
-              {{ v.kwh | string | replace('.', ',') }} kWh{% if v.solar_kwh %}, davon {{ v.solar_kwh | string | replace('.', ',') }} kWh Solarstrom{% endif %}
+              {{ v.kwh | string | replace('.', ',') }} kWh{% if v.solar_kwh is defined and v.solar_kwh %}, davon {{ v.solar_kwh | string | replace('.', ',') }} kWh Solarstrom{% endif %}
               {% endif %}
               {% if v and v.pv_reicht is defined %}
 
               {% if v.pv_reicht %}Solarstrom reicht für das ganze Programm{% elif not v.pv_max_kw %}Bis dahin ist kein Solarstrom übrig{% else %}Solarstrom reicht nicht ganz: höchstens {{ v.pv_max_kw | string | replace('.', ',') }} kW übrig, nötig {{ v.bedarf_kw | string | replace('.', ',') }} kW{% endif %}
               {% endif %}
 
-              {% if v and v.hinweis %}_{{ v.hinweis }}_{% endif %}
+              {% if v and v.hinweis is defined and v.hinweis %}_{{ v.hinweis }}_{% endif %}
           - type: tile
             entity: input_boolean.dene_waschtrockner_schalten
             name: Verschiebung aktivieren
@@ -158,23 +165,23 @@ views:
             icon: mdi:dishwasher
           - type: markdown
             content: |
-              {% set v = (state_attr('sensor.dene_optimierung', 'verbraucher') or []) | selectattr('name', 'eq', 'Spülmaschine') | list | first %}
+              {% set v = (state_attr('sensor.dene_optimierung', 'verbraucher') or []) | selectattr('name', 'eq', 'Spülmaschine') | list | first | default(none) %}
               {% macro eur(x) %}{{ '%.2f' | format(x) | replace('.', ',') }} €{% endmacro %}
               {% if v and v.zeit is defined %}{% if v.jetzt %}
               ## Jetzt starten
-              **{{ eur(v.jetzt_eur) }}**, warten bis {{ v.fertig_bis }} bringt nichts
+              {% if v.jetzt_eur is defined %}**{{ eur(v.jetzt_eur) }}**, warten bis {{ v.fertig_bis }} bringt nichts{% else %}Geplant mit Speicher, Kosten siehe unten{% endif %}
               {% else %}
               ## Beste Zeit: {{ v.zeit }}
-              **{{ eur(v.beste_eur) }}** statt {{ eur(v.jetzt_eur) }} jetzt, du sparst **{{ eur(v.ersparnis_eur) }}**
+              {% if v.beste_eur is defined %}**{{ eur(v.beste_eur) }}** statt {{ eur(v.jetzt_eur) }} jetzt, du sparst **{{ eur(v.ersparnis_eur) }}**{% else %}Geplant mit Speicher, Kosten siehe unten{% endif %}
               {% endif %}
-              {{ v.kwh | string | replace('.', ',') }} kWh{% if v.solar_kwh %}, davon {{ v.solar_kwh | string | replace('.', ',') }} kWh Solarstrom{% endif %}
+              {{ v.kwh | string | replace('.', ',') }} kWh{% if v.solar_kwh is defined and v.solar_kwh %}, davon {{ v.solar_kwh | string | replace('.', ',') }} kWh Solarstrom{% endif %}
               {% endif %}
               {% if v and v.pv_reicht is defined %}
 
               {% if v.pv_reicht %}Solarstrom reicht für das ganze Programm{% elif not v.pv_max_kw %}Bis dahin ist kein Solarstrom übrig{% else %}Solarstrom reicht nicht ganz: höchstens {{ v.pv_max_kw | string | replace('.', ',') }} kW übrig, nötig {{ v.bedarf_kw | string | replace('.', ',') }} kW{% endif %}
               {% endif %}
 
-              {% if v and v.hinweis %}_{{ v.hinweis }}_{% endif %}
+              {% if v and v.hinweis is defined and v.hinweis %}_{{ v.hinweis }}_{% endif %}
           - type: tile
             entity: input_boolean.dene_spuelmaschine_schalten
             name: Verschiebung aktivieren
@@ -196,6 +203,64 @@ views:
             entities:
               - input_select.dene_spuelmaschine_tag
               - input_datetime.dene_spuelmaschine_fertig
+      - type: grid
+        column_span: 3
+        visibility:
+          - condition: state
+            entity: input_boolean.dene_speicher
+            state: "on"
+        cards:
+          - type: heading
+            heading: Batteriespeicher
+            heading_style: title
+            icon: mdi:home-battery
+          - type: markdown
+            grid_options: {columns: 12}
+            content: |
+              {% set p = state_attr('sensor.dene_optimierung', 'speicher') %}
+              {% macro eur(x) %}{{ '%.2f' | format(x) | replace('.', ',') }} €{% endmacro %}
+              {% if p %}
+              ## {{ 'Du sparst ' ~ eur(p.ersparnis_eur) if p.ersparnis_eur > 0 else 'Warten bringt nichts' }}
+              Ganzer Haushalt bis {{ state_attr('sensor.dene_optimierung', 'bekannt_bis') }}: **{{ eur(p.plan_eur) }}** mit Plan, {{ eur(p.jetzt_eur) }}, wenn alles jetzt startet
+
+              Ladestand jetzt: {{ '%.1f' | format(p.stand[0]) | replace('.', ',') }} kWh, höchstens: {{ '%.1f' | format(p.stand | max) | replace('.', ',') }} von {{ p.kwh | int }} kWh
+              {% else %}Wird gerechnet oder nicht verfügbar. {{ state_attr('sensor.dene_optimierung', 'hinweis') or '' }}{% endif %}
+          - type: entities
+            grid_options: {columns: 12}
+            entities:
+              - input_number.dene_speicher_kwh
+              - input_boolean.dene_netzladen
+          - type: custom:apexcharts-card
+            grid_options: {columns: full}
+            header: {show: false}
+            graph_span: 36h
+            span: {start: hour}
+            now: {show: true, label: jetzt}
+            yaxis: [{min: 0, max: "~2", decimals: 1, apex_config: {tickAmount: 4, title: {text: "kWh"}}}]
+            apex_config:
+              chart: {height: 240px}
+              xaxis:
+                labels: {datetimeFormatter: {day: "dd.MM.", hour: "HH:mm"}}
+              tooltip:
+                y:
+                  formatter: |
+                    EVAL:function (v) { return v === null || v === undefined ? "–" : v.toFixed(1).replace(".", ",") + " kWh"; }
+            all_series_config: {extend_to: false, show: {legend_value: false}}
+            series:
+              - entity: sensor.dene_optimierung
+                name: Ladestand mit Plan
+                type: area
+                stroke_width: 2
+                opacity: 0.3
+                color: "#00897b"
+                data_generator: |
+                  const a = entity.attributes; return a.speicher ? a.zeit.map((t, i) => [t * 1000, a.speicher.stand[i]]) : [];
+              - entity: sensor.dene_optimierung
+                name: wenn alles jetzt startet
+                stroke_width: 2
+                color: "#b0bec5"
+                data_generator: |
+                  const a = entity.attributes; return a.speicher ? a.zeit.map((t, i) => [t * 1000, a.speicher.stand_jetzt[i]]) : [];
       - type: grid
         column_span: 3
         cards:

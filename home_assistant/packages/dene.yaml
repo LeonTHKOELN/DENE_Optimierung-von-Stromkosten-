@@ -99,8 +99,25 @@ input_number:
     step: 0.1
     mode: box
     unit_of_measurement: kWh
+  dene_speicher_kwh:
+    name: Speichergröße
+    icon: mdi:battery-high
+    min: 1
+    max: 20
+    step: 1
+    mode: box
+    initial: 10
+    unit_of_measurement: kWh
 
 input_boolean:
+  dene_speicher:
+    name: Batteriespeicher
+    icon: mdi:home-battery
+    initial: false
+  dene_netzladen:
+    name: Auch aus dem Netz laden
+    icon: mdi:transmission-tower-export
+    initial: false
   dene_eauto_an:
     name: E-Auto
     icon: mdi:car-electric
@@ -199,6 +216,9 @@ command_line:
         pv={{ states('input_boolean.dene_pv') }}
         modul3={{ states('input_boolean.dene_modul3') }}
         haushalt={{ states('input_select.dene_haushalt') }}
+        speicher={{ states('input_boolean.dene_speicher') }}
+        speicher_kwh={{ states('input_number.dene_speicher_kwh') }}
+        netzladen={{ states('input_boolean.dene_netzladen') }}
         eauto={{ states('input_datetime.dene_eauto_fertig') }}
         eauto_tag={{ states('input_select.dene_eauto_tag') }}
         waschtrockner={{ states('input_datetime.dene_waschtrockner_fertig') }}
@@ -209,7 +229,7 @@ command_line:
       command_timeout: 120
       scan_interval: 300
       value_template: "{{ value_json.stand }}"
-      json_attributes: [hinweis, berechnet, bekannt_bis, preis_jetzt, verbraucher, zeit, preis, sonne, lastprofil]
+      json_attributes: [hinweis, berechnet, bekannt_bis, preis_jetzt, verbraucher, zeit, preis, sonne, lastprofil, speicher]
 
 shell_command:
   # Im Hintergrund, weil Home Assistant Befehle nach 60 s abbricht
@@ -232,6 +252,9 @@ automation:
           - input_boolean.dene_pv
           - input_boolean.dene_modul3
           - input_select.dene_haushalt
+          - input_boolean.dene_speicher
+          - input_number.dene_speicher_kwh
+          - input_boolean.dene_netzladen
           - input_boolean.dene_eauto_an
           - input_boolean.dene_waschtrockner_an
           - input_boolean.dene_spuelmaschine_an

@@ -9,6 +9,7 @@ Wetter kommen live per API, Tarif, PV-Anlage, Haushaltslast und Geräteprofile a
 | `dene_ha/live.py` | Börsenpreis (Energy-Charts) und Einstrahlung (Open-Meteo, DWD ICON) |
 | `dene_ha/modell.py` | Preise, PV-Überschuss und Profile aus `dene_shift`, einmal je Viertelstunde |
 | `dene_ha/plan.py` | Vergleich „jetzt“ und „beste Zeit“, Vereinfachungen |
+| `dene_ha/speicher.py` | Gemeinsame Planung mit Batteriespeicher (MILP), Vereinfachungen |
 | `packages/dene.yaml` | Einstellungen, Sensor `sensor.dene_optimierung`, Automation |
 | `dashboard.yaml` | Dashboard „DENE Optimierung“ (braucht die apexcharts-card) |
 
@@ -19,6 +20,9 @@ Echte Geräte werden nicht geschaltet. Zum Neuplanen den Schalter aus- und wiede
 **Verschiebung in die Sonne:** Reicht der PV-Überschuss (PV-Leistung minus Haushaltslast) in jeder Viertelstunde für das ganze
 Programm, gelten nur diese Startzeiten, wie in der Streamlit-App. Sonst entscheidet der niedrigste Preis, Solarstrom zählt
 dabei mit der entgangenen Einspeisevergütung (7,7 ct/kWh, 0 bei negativem Börsenpreis).
+
+**Batteriespeicher:** Mit eingeschaltetem Speicher plant dieselbe Optimierung wie in der Streamlit-App alle Verbraucher gemeinsam.
+Angezeigt werden dann die Kosten des ganzen Haushalts und der Ladestand. Er lädt nur PV-Überschuss, auf Wunsch auch Netzstrom.
 
 ## Einrichtung
 
@@ -40,7 +44,7 @@ lovelace:
   dashboards: !include dene_optimierung/home_assistant/dashboards.yaml
 ```
 
-Zusatzpakete (pandas, holidays) liegen in `/config/dene_pakete`. Fehlen sie oder bekommt Home Assistant eine
+Zusatzpakete (pandas, holidays, pulp, highspy) liegen in `/config/dene_pakete`. Fehlen sie oder bekommt Home Assistant eine
 neue Python-Version: Entwicklerwerkzeuge → Aktionen → `shell_command.dene_pakete` ausführen, Ergebnis in `/config/dene_pakete.log`.
 
 Aktualisieren: `cd /config/dene_optimierung && git pull`, danach Home Assistant neu starten.

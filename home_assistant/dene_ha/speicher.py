@@ -1,0 +1,99 @@
+"""Gemeinsame Planung aller Verbraucher mit Batteriespeicher (MILP aus ``dene_shift.optimierung``, wie in der Streamlit-App).
+
+Mit Speicher hängen die Verbraucher voneinander ab, deshalb gibt es nur Gesamtkosten: „alle jetzt starten“ gegen „Plan“.
+In beiden Fällen ist der Speicher dabei. Beim Vergleich „jetzt“ lädt er jeden PV-Überschuss und entlädt bei Bedarf sofort.
+
+Vereinfachungen
+    - Der Speicher ist virtuell. Sein Ladestand folgt dem jeweils letzten Plan, beim allerersten Plan ist er leer.
+    - Strom, der am Ende im Speicher bleibt, wird mit dem mittleren Strompreis gutgeschrieben (wie im Modell).
+    - Jeder Verbraucher läuft ohne Pause, das E-Auto lädt mit 11 kW.
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import numpy as np
+import pulp
+
+from dene_shift import optimierung
+from dene_shift.speicher import C_RATE, Speicher, eigenverbrauch
+from dene_shift.geraete import DT_H, Geraet, lastgang
+
+from .live import VH
+from .plan import eauto_profil, zeitraum
+
+
+def _highs(msg=False, timeLimit=None, gapAbs=None, **_):
+    """Ersatz für CBC, das in Home Assistant nicht läuft (anderes Linux). Löst dieselbe Aufgabe."""
+    return pulp.HiGHS(msg=False, timeLimit=30, gapAbs=gapAbs or 0.01)
+
+
+def plane(g: dict, verbraucher: list[dict], km: float, modul3: bool, mit_pv: bool, haushalt: str,
+          kwh: float, netzladen: bool, start_kwh: float) -> tuple[list[dict], dict]:
+    """(Verbraucher mit neuen Zeiten, Ergebnis des Speichers). ``verbraucher`` kommt aus ``plan.vergleiche``."""
+    ts, n = g["zeit"], len(g["zeit"])
+    preis = np.array(g["preis"]["on" if modul3 else "off"])
+    pv = np.array(g["pv"]) if mit_pv and g["pv"] is not None else np.zeros(n)
+    verguetung = np.array(g["verguetung"])
+    faktor = 1 - sum(g["anteil"].get(v["name"], 0) for v in verbraucher)
+    grund = np.array(g["last"][haushalt][:n]) * faktor
+    aktiv = [v for v in verbraucher if "start" in v]
+    geraete = [Geraet(v["name"], tuple(eauto_profil(km, **g["eauto"]) if v["name"] == "E-Auto" else g["profile"][v["name"]]), 1)
+               for v in aktiv]
+    fenster = [optimierung.Fenster(0, (v["spaetestens"] - ts[0]) // VH) for v in aktiv]
+    sp = Speicher(kwh, kwh * C_RATE, netzladen=netzladen)
+    start_kwh = sp.begrenze(start_kwh)
+
+    cbc, pulp.PULP_CBC_CMD = pulp.PULP_CBC_CMD, _highs
+    try:
+        erg = optimierung.optimiere(preis, geraete, fenster, grund, pv_kw=pv, verguetung_ct=verguetung, speicher=sp,
+                                    n_plan=n, start_kwh=start_kwh)
+    finally:
+        pulp.PULP_CBC_CMD = cbc
+    if erg.status != "Optimal":
+        raise RuntimeError(f"kein optimaler Plan ({erg.status})")
+
+    wert = max(float(preis.mean()), 0.0) * sp.eta
+    def kosten(last, plan, pv_kw) -> float:
+        saldo = grund + sum(last, np.zeros(n)) + plan.laden_kw - plan.entladen_kw - pv_kw
+        strom = float((np.maximum(saldo, 0) * preis - np.maximum(-saldo, 0) * verguetung).sum()) * DT_H
+        return round((strom - float(plan.ladestand_kwh[n] - plan.ladestand_kwh[0]) * wert) / 100, 2)
+    last_jetzt = [lastgang(n, x, 0) for x in geraete]
+    sp_jetzt = eigenverbrauch(sp, grund + sum(last_jetzt, np.zeros(n)), pv, n, start_kwh)
+    jetzt_eur, plan_eur = kosten(last_jetzt, sp_jetzt, pv), kosten(erg.last_kw.values(), erg.speicher, erg.pv_kw)
+    starts, stand = {x.name: int(np.flatnonzero(erg.last_kw[x.name] > 1e-6)[0]) for x in geraete}, erg.speicher.ladestand_kwh
+    if plan_eur >= jetzt_eur:                   # die PV-Regel des Modells kann in Einzelfällen teurer sein: dann jetzt starten
+        starts, stand, plan_eur = dict.fromkeys(starts, 0), sp_jetzt.ladestand_kwh, jetzt_eur
+
+    neu = []
+    for v in verbraucher:
+        v = {k: x for k, x in v.items() if k not in ("jetzt_eur", "beste_eur", "ersparnis_eur", "solar_kwh")}
+        if v["name"] in starts:
+            s, dauer = starts[v["name"]], v["ende"] - v["start"]
+            v |= {"jetzt": s == 0, "start": ts[s], "ende": ts[s] + dauer, "zeit": zeitraum(ts[s], ts[s] + dauer)}
+        neu.append(v)
+    return neu, {"kwh": kwh, "jetzt_eur": jetzt_eur, "plan_eur": plan_eur, "ersparnis_eur": round(jetzt_eur - plan_eur, 2),
+                 "stand": [round(float(x), 2) for x in stand[:n]], "stand_jetzt": [round(float(x), 2) for x in sp_jetzt.ladestand_kwh[:n]]}
+
+
+def mit_speicher(g: dict, verbraucher: list[dict], ordner: Path, schluessel: list, kwh: float, **einstellungen) -> tuple[list[dict], dict]:
+    """Wie ``plane``, merkt sich aber den virtuellen Ladestand und rechnet je Viertelstunde und Einstellung nur einmal."""
+    datei, start = ordner / "speicher.json", g["zeit"][0]
+    alt = json.loads(datei.read_text(encoding="utf-8")) if datei.exists() else None
+    schluessel = json.loads(json.dumps([g["erstellt"], kwh, *schluessel]))
+    if alt is not None and alt["schluessel"] == schluessel:
+        return alt["verbraucher"], alt["speicher"]
+    start_kwh = 0.0
+    if alt is not None:
+        if alt["zeit"][0] == start:             # gleiche Viertelstunde, andere Einstellung
+            start_kwh = alt["start_kwh"]
+        else:                                   # Ladestand, den der letzte Plan für jetzt vorsieht, sonst sein letzter Wert
+            start_kwh = dict(zip(alt["zeit"], alt["speicher"]["stand"])).get(start, alt["speicher"]["stand"][-1])
+    verbraucher, erg = plane(g, verbraucher, kwh=kwh, start_kwh=start_kwh, **einstellungen)
+    neu = datei.with_suffix(f".{os.getpid()}.tmp")
+    neu.write_text(json.dumps({"schluessel": schluessel, "zeit": g["zeit"], "start_kwh": start_kwh,
+                               "verbraucher": verbraucher, "speicher": erg}), encoding="utf-8")
+    neu.replace(datei)
+    return verbraucher, erg
