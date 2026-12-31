@@ -1,99 +1,106 @@
-"""Live-Planung für Home Assistant mit nachgebauten Preisen und Wetterdaten."""
-import math
+"""Home Assistant: „jetzt starten oder warten?“ mit nachgebauten Preisen und Wetterdaten."""
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, time
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "home_assistant"))
-pytest.importorskip("highspy")
 
-import pulp  # noqa: E402
-
-_CBC = pulp.PULP_CBC_CMD
-from dene_ha import live, plan  # noqa: E402
 from dene_ha import __main__ as start  # noqa: E402
-
-_HIGHS = pulp.PULP_CBC_CMD
-pulp.PULP_CBC_CMD = _CBC                        # die übrigen Tests rechnen weiter mit CBC
-
-
-@pytest.fixture(autouse=True)
-def highs(monkeypatch):
-    monkeypatch.setattr(pulp, "PULP_CBC_CMD", _HIGHS)
+from dene_ha import live, plan  # noqa: E402
+from dene_shift.geraete import STANDARD_GERAETE, bester_start, eauto  # noqa: E402
 
 
 def _unix(*z):
     return int(datetime(*z, tzinfo=live.ZONE).timestamp())
 
 
-def _quellen(monkeypatch, jetzt, tage=2, sonne=700):
-    a = live.tagesbeginn(plan.lokal(jetzt).date())
-    std = {t: plan.lokal(t).hour + plan.lokal(t).minute / 60 for t in range(a, a + 2 * 86400, 900)}
-    preis = {t: 10 - 6 * math.exp(-((h - 13) / 3) ** 2) + 8 * math.exp(-((h - 19) / 2) ** 2) - 3 * (h < 5)
-             for t, h in std.items() if t < a + tage * 86400}
-    monkeypatch.setattr(live, "boersenpreis", lambda *_: preis)
-    monkeypatch.setattr(live, "einstrahlung", lambda *_: {t: max(0.0, sonne * math.sin((h - 7) / 12 * math.pi)) if 7 < h < 19 else 0.0
-                                                          for t, h in std.items()})
+def _quellen(monkeypatch, bis, preis=lambda z: 10.0, gti=lambda z: 0.0):
+    ts = range(_unix(2026, 12, 31), bis, 900)
+    monkeypatch.setattr(live, "boersenpreis", lambda *_: {t: preis(plan.lokal(t)) for t in ts})
+    monkeypatch.setattr(live, "einstrahlung", lambda *_: {t: gti(plan.lokal(t)) for t in ts})
 
 
-@pytest.mark.parametrize("sonne", [50, 700])
-@pytest.mark.parametrize("szenario,haushalt", [(1, "SFH28"), (2, "SFH28"), (3, "SFH28"), (3, "H25")])
-def test_plan_ueber_den_jahreswechsel(monkeypatch, tmp_path, szenario, haushalt, sonne):
-    jetzt = _unix(2026, 12, 31, 15, 20)
-    _quellen(monkeypatch, jetzt, sonne=sonne)
-    a = start.ausgabe(plan.Einstellungen(szenario=szenario, haushalt=haushalt), jetzt, tmp_path)
-    assert a["stand"] == "Plan aktiv" and all(a["pruefung"].values())
-    r = a["reihen"]
-    assert r["zeit"][0] == _unix(2026, 12, 31, 15, 15) and len(r["zeit"]) == 35 + 96
-    assert [g["name"] for g in a["geraete"]] == ["Waschtrockner", "Spülmaschine", "E-Auto"][:[0, 2, 3][szenario - 1]]
-    if szenario == 3:
-        auto = r["optimiert"]["E-Auto"]
-        an = [t for t, x in zip(r["zeit"], auto) if x > 0]
-        assert sum(auto) / 4 == pytest.approx(31 * 0.181, abs=0.01)
-        assert _unix(2026, 12, 31, 18, 0) <= min(an) and max(an) < _unix(2027, 1, 1, 7, 0)
-        assert a["kosten"]["ersparnis"] > 0
+def _je_name(a):
+    return {v["name"]: v for v in a["verbraucher"]}
 
 
-def test_highs_und_cbc_gleich_gut(monkeypatch, tmp_path):
-    jetzt = _unix(2026, 12, 31, 15, 20)
-    _quellen(monkeypatch, jetzt, sonne=300)
-    a = start.ausgabe(plan.Einstellungen(), jetzt, tmp_path / "a")
-    monkeypatch.setattr(pulp, "PULP_CBC_CMD", _CBC)
-    b = start.ausgabe(plan.Einstellungen(), jetzt, tmp_path / "b")
-    assert a["kosten"]["optimiert"] == pytest.approx(b["kosten"]["optimiert"], abs=0.011)
+JETZT, MORGEN_24 = _unix(2026, 12, 31, 15, 50), _unix(2027, 1, 2)
 
 
-def test_ablauf_ueber_zwei_tage(monkeypatch, tmp_path):
-    e, jetzt = plan.Einstellungen(), _unix(2026, 12, 31, 12, 0)
-    _quellen(monkeypatch, jetzt, tage=1)
-    assert start.ausgabe(e, jetzt, tmp_path)["stand"] == "Wartet auf Preise"
-    jetzt = _unix(2026, 12, 31, 14, 0)
-    _quellen(monkeypatch, jetzt)
-    erster = start.ausgabe(e, jetzt, tmp_path)
-    monkeypatch.setattr(start, "plane", lambda *a: pytest.fail("unnötig neu gerechnet"))
-    assert start.ausgabe(e, jetzt + 7200, tmp_path) == erster
-    vormittag = _unix(2027, 1, 1, 9, 0)
-    _quellen(monkeypatch, vormittag, tage=1)
-    assert start.ausgabe(e, vormittag, tmp_path) == erster          # Plan vom Vortag gilt weiter
-    monkeypatch.setattr(start, "plane", plan.plane)
-    nachmittag = _unix(2027, 1, 1, 14, 0)
-    _quellen(monkeypatch, nachmittag)
-    zweiter = start.ausgabe(e, nachmittag, tmp_path)
-    i = erster["reihen"]["zeit"].index(nachmittag)
-    assert zweiter["reihen"]["speicher_optimiert"][0] == pytest.approx(erster["reihen"]["speicher_optimiert"][i], abs=2e-3)
+def test_beste_zeit_liegt_in_den_guenstigen_stunden(monkeypatch, tmp_path):
+    _quellen(monkeypatch, MORGEN_24, lambda z: 2.0 if 3 <= z.hour < 6 else 15.0)
+    a = start.ausgabe([], JETZT, tmp_path)
+    v = _je_name(a)["E-Auto"]
+    assert a["stand"] == "OK" and a["bekannt_bis"] == "Fr 24:00" and a["zeit"][0] == _unix(2026, 12, 31, 15, 45)
+    assert _unix(2027, 1, 1, 3) <= v["start"] and v["ende"] <= _unix(2027, 1, 1, 6) and not v["jetzt"]
+    assert v["ersparnis_eur"] == pytest.approx(v["jetzt_eur"] - v["beste_eur"], abs=0.001) and v["ersparnis_eur"] > 0.5
 
 
-def test_strompreis_mit_stromsteuer_2027():
-    alt, neu = (plan.strompreis([_unix(j, 1, 5, 12, 0)], [10.0], False)[0] for j in (2026, 2027))
+def test_fertig_bis_wird_eingehalten(monkeypatch, tmp_path):
+    _quellen(monkeypatch, MORGEN_24, lambda z: 2.0 if 3 <= z.hour < 6 else 15.0)
+    v = _je_name(start.ausgabe(["eauto=23:00:00"], JETZT, tmp_path))["E-Auto"]
+    assert v["ende"] <= _unix(2026, 12, 31, 23) and v["fertig_bis"] == "Do 23:00"
+    v = _je_name(start.ausgabe(["eauto=16:00:00"], JETZT, tmp_path))["E-Auto"]      # heute nicht mehr zu schaffen
+    assert v["fertig_bis"] == "Fr 16:00"
+
+
+def test_gleicher_preis_heisst_jetzt(monkeypatch, tmp_path):
+    monkeypatch.setattr(plan, "strompreis", lambda ts, b: pd.Series(30.0, index=ts).to_numpy())
+    _quellen(monkeypatch, MORGEN_24)
+    assert all(v["jetzt"] and v["ersparnis_eur"] == 0 for v in start.ausgabe([], JETZT, tmp_path)["verbraucher"])
+
+
+def test_vor_13_uhr_nur_bekannte_preise(monkeypatch, tmp_path):
+    _quellen(monkeypatch, _unix(2027, 1, 1), lambda z: 5.0 if z.hour == 23 else 12.0)
+    a = start.ausgabe([], _unix(2026, 12, 31, 10), tmp_path)
+    v = _je_name(a)["E-Auto"]
+    assert a["bekannt_bis"] == "Do 24:00" and v["ende"] <= _unix(2027, 1, 1) and v["hinweis"]
+    spaet = _je_name(start.ausgabe([], _unix(2026, 12, 31, 23, 30), tmp_path))
+    assert "zeit" not in spaet["Waschtrockner"] and spaet["Waschtrockner"]["hinweis"]
+
+
+def test_ohne_pv_gleich_der_enumeration_im_modell():
+    ts = list(range(_unix(2026, 12, 31, 16), MORGEN_24, 900))
+    boerse = [10 + 5 * ((i * 7) % 13) / 13 for i in range(len(ts))]
+    preis, ende = plan.strompreis(ts, boerse), time(7, 0)
+    a = _je_name(plan.vergleiche(ts, boerse, None, 31, {"E-Auto": ende, "Spülmaschine": ende}))
+    for name, g in (("E-Auto", eauto(31)), ("Spülmaschine", STANDARD_GERAETE["Spülmaschine"])):
+        m = bester_start(preis, g, 0, 60)                      # 16 Uhr bis 7 Uhr = 60 Viertelstunden
+        assert a[name]["start"] == ts[m.start_opt]
+        assert (a[name]["jetzt_eur"], a[name]["beste_eur"]) == (round(m.kosten_ref_ct / 100, 2), round(m.kosten_opt_ct / 100, 2))
+
+
+def test_solarstrom_kostet_nur_die_verguetung(monkeypatch, tmp_path):
+    _quellen(monkeypatch, MORGEN_24, gti=lambda z: 900.0 if 10 <= z.hour < 15 else 0.0)
+    v = _je_name(start.ausgabe([], JETZT, tmp_path))["Spülmaschine"]
+    assert plan.lokal(v["ende"]).hour <= 7                      # Frist 7 Uhr: keine Sonne erreichbar
+    v = _je_name(start.ausgabe(["spuelmaschine=18:00"], _unix(2026, 12, 31, 18), tmp_path))["Spülmaschine"]
+    assert 10 <= plan.lokal(v["start"]).hour < 15 and v["beste_eur"] == pytest.approx(0.88 * 0.077, abs=0.011)
+
+
+def test_ohne_wetter_und_einstellungen(monkeypatch, tmp_path):
+    _quellen(monkeypatch, MORGEN_24)
+    monkeypatch.setattr(live, "einstrahlung", lambda *_: (_ for _ in ()).throw(OSError("weg")))
+    a = start.ausgabe(["km=unknown"], JETZT, tmp_path)
+    assert a["stand"] == "OK" and "ohne PV" in a["hinweis"]
+    assert start.einstellungen(["km=50.0", "pv=off", "eauto=06:30:00"])[:2] == (50.0, False)
+
+
+def test_stoerung_nutzt_letzten_stand(monkeypatch, tmp_path):
+    monkeypatch.setattr(live, "_json", lambda *_: {"unix_seconds": [0], "price": [100.0]})
+    assert live.boersenpreis(date(2026, 12, 31), tmp_path) == {0: 10.0}
+    monkeypatch.setattr(live, "CACHE_S", -1)
+    monkeypatch.setattr(live, "_json", lambda *_: (_ for _ in ()).throw(OSError("weg")))
+    assert live.boersenpreis(date(2026, 12, 31), tmp_path) == {0: 10.0}
+    with pytest.raises(OSError):
+        live.boersenpreis(date(2027, 1, 1), tmp_path)
+
+
+def test_stromsteuer_2027_und_vergleichstag():
+    alt, neu = (plan.strompreis([_unix(j, 1, 5, 12, 0)], [10.0])[0] for j in (2026, 2027))
     assert alt - neu == pytest.approx(1.95 * 1.19)
-
-
-def test_einstellungen_und_vergleichstag():
-    assert start.einstellungen(["szenario=2", "modul3=off", "km=50.0", "haushalt=unknown", "netzladen=on"]) == \
-        plan.Einstellungen(szenario=2, modul3=False, km=50.0, netzladen=True)
-    assert start.einstellungen(["szenario=u"]) == plan.Einstellungen()
     d = plan.vergleichstag(date(2027, 3, 10))
     assert d.weekday() == 2 and abs((d - date(2026, 3, 10)).days) <= 3
-    assert plan.slp.tagtyp(plan.vergleichstag(date(2027, 1, 1)), plan.slp.feiertage(2026)) == "FT"

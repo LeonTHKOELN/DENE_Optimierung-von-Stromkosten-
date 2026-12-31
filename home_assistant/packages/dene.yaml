@@ -1,47 +1,40 @@
-# Einstellungen, Sensor und Automation für die Optimierung. Gerechnet wird in Python (home_assistant/dene_ha).
+# Einstellungen und Sensor. Gerechnet wird in Python (home_assistant/dene_ha).
 
-input_select:
-  dene_szenario:
-    name: Szenario
-    icon: mdi:home-lightning-bolt
-    options:
-      - "1 PV und Speicher"
-      - "2 zusätzlich verschiebbare Geräte"
-      - "3 zusätzlich E-Auto"
-    initial: "3 zusätzlich E-Auto"
-  dene_haushalt:
-    name: Lastprofil Haushalt
-    icon: mdi:home-analytics
-    options: ["SFH28", "H25"]
-    initial: "SFH28"
+input_datetime:
+  dene_eauto_fertig:
+    name: Fertig bis
+    icon: mdi:clock-end
+    has_date: false
+    has_time: true
+    initial: "07:00"
+  dene_waschtrockner_fertig:
+    name: Fertig bis
+    icon: mdi:clock-end
+    has_date: false
+    has_time: true
+    initial: "20:00"
+  dene_spuelmaschine_fertig:
+    name: Fertig bis
+    icon: mdi:clock-end
+    has_date: false
+    has_time: true
+    initial: "07:00"
 
 input_number:
   dene_km:
     name: Gefahrene Strecke
-    icon: mdi:car-electric
+    icon: mdi:map-marker-distance
     min: 5
     max: 250
     step: 1
     initial: 31
     unit_of_measurement: km
-  dene_speicher:
-    name: Speichergröße
-    icon: mdi:battery-high
-    min: 1
-    max: 20
-    step: 1
-    initial: 10
-    unit_of_measurement: kWh
 
 input_boolean:
-  dene_modul3:
-    name: "§ 14a Modul 3"
-    icon: mdi:clock-time-four-outline
+  dene_pv:
+    name: PV-Anlage mitrechnen
+    icon: mdi:solar-power
     initial: true
-  dene_netzladen:
-    name: Speicher auch aus dem Netz laden
-    icon: mdi:transmission-tower
-    initial: false
 
 command_line:
   - sensor:
@@ -49,36 +42,34 @@ command_line:
       unique_id: dene_optimierung_plan
       command: >-
         sh /config/dene_optimierung/home_assistant/start.sh
-        szenario={{ states('input_select.dene_szenario')[:1] }}
-        haushalt={{ states('input_select.dene_haushalt') }}
-        modul3={{ states('input_boolean.dene_modul3') }}
         km={{ states('input_number.dene_km') }}
-        speicher_kwh={{ states('input_number.dene_speicher') }}
-        netzladen={{ states('input_boolean.dene_netzladen') }}
-      command_timeout: 240
+        pv={{ states('input_boolean.dene_pv') }}
+        eauto={{ states('input_datetime.dene_eauto_fertig') }}
+        waschtrockner={{ states('input_datetime.dene_waschtrockner_fertig') }}
+        spuelmaschine={{ states('input_datetime.dene_spuelmaschine_fertig') }}
+      command_timeout: 120
       scan_interval: 300
       value_template: "{{ value_json.stand }}"
-      json_attributes: [berechnet, hinweis, von, bis, kosten, pv_kwh, geraete, pruefung, reihen]
+      json_attributes: [hinweis, berechnet, bekannt_bis, preis_jetzt, verbraucher, zeit, preis]
 
 shell_command:
   # Im Hintergrund, weil Home Assistant Befehle nach 60 s abbricht
   dene_pakete: "nohup sh /config/dene_optimierung/home_assistant/pakete.sh >/dev/null 2>&1 &"
 
 automation:
-  - id: dene_neu_planen
-    alias: DENE neu planen, wenn eine Einstellung geändert wird
+  - id: dene_neu_rechnen
+    alias: DENE neu rechnen, wenn eine Einstellung geändert wird
     mode: restart
     triggers:
       - trigger: state
         entity_id:
-          - input_select.dene_szenario
-          - input_select.dene_haushalt
-          - input_boolean.dene_modul3
+          - input_datetime.dene_eauto_fertig
+          - input_datetime.dene_waschtrockner_fertig
+          - input_datetime.dene_spuelmaschine_fertig
           - input_number.dene_km
-          - input_number.dene_speicher
-          - input_boolean.dene_netzladen
+          - input_boolean.dene_pv
     actions:
-      - delay: "00:00:02"
+      - delay: "00:00:01"
       - action: homeassistant.update_entity
         target:
           entity_id: sensor.dene_optimierung

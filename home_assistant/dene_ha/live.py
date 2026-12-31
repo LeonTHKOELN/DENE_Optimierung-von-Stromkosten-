@@ -1,6 +1,7 @@
 """Live-Daten: Börsenpreis (Energy-Charts) und Wettervorhersage (Open-Meteo, Modell DWD ICON).
 
-Beide Reihen kommen als {Unix-Zeit des Viertelstundenbeginns: Wert}. Antworten werden 10 Minuten zwischengespeichert.
+Beide Reihen kommen als {Unix-Zeit des Viertelstundenbeginns: Wert}. Antworten werden 10 Minuten zwischengespeichert,
+bei einer Störung gilt der letzte Stand weiter.
 
     Börsenpreis   https://api.energy-charts.info   Gebotszone DE-LU, EUR/MWh, hier umgerechnet in ct/kWh
     Einstrahlung  https://open-meteo.com           W/m² auf die Modulfläche, CC BY 4.0
@@ -34,11 +35,17 @@ def _json(url: str, params: dict) -> dict:
 
 def _abruf(name: str, url: str, params: dict, ordner: Path) -> dict:
     datei = ordner / f"{name}.json"
-    if datei.exists() and time.time() - datei.stat().st_mtime < CACHE_S:
-        gespeichert = json.loads(datei.read_text(encoding="utf-8"))
-        if gespeichert["params"] == params:
-            return gespeichert["daten"]
-    daten = _json(url, params)
+    alt = json.loads(datei.read_text(encoding="utf-8")) if datei.exists() else None
+    if alt is not None and alt["params"] != params:
+        alt = None
+    if alt is not None and time.time() - datei.stat().st_mtime < CACHE_S:
+        return alt["daten"]
+    try:
+        daten = _json(url, params)
+    except OSError:                             # Internet oder Dienst gestört: letzter Stand von heute gilt weiter
+        if alt is None:
+            raise
+        return alt["daten"]
     ordner.mkdir(parents=True, exist_ok=True)
     datei.write_text(json.dumps({"params": params, "daten": daten}), encoding="utf-8")
     return daten
