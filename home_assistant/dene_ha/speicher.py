@@ -4,7 +4,8 @@ Mit Speicher hängen die Verbraucher voneinander ab, deshalb gibt es nur Gesamtk
 In beiden Fällen ist der Speicher dabei. Beim Vergleich „jetzt“ lädt er jeden PV-Überschuss und entlädt bei Bedarf sofort.
 
 Vereinfachungen
-    - Der Speicher ist virtuell. Sein Ladestand folgt dem jeweils letzten Plan, beim allerersten Plan ist er leer.
+    - Der Speicher ist virtuell. Sein Ladestand folgt dem jeweils letzten Plan, beim allerersten Plan wird er
+      ab Mitternacht nachgerechnet (``ladestand_heute``).
     - Strom, der am Ende im Speicher bleibt, wird mit dem mittleren Strompreis gutgeschrieben (wie im Modell).
     - Jeder Verbraucher läuft ohne Pause, das E-Auto lädt mit 11 kW.
 """
@@ -24,7 +25,7 @@ from dene_shift.geraete import DT_H, Geraet, lastgang
 from .live import VH
 from .plan import eauto_profil, restlast, zeitraum
 
-VERSION = 2                                     # bei neuem Inhalt von speicher.json erhöhen
+VERSION = 3                                     # bei neuem Inhalt von speicher.json erhöhen
 
 
 def _highs(msg=False, timeLimit=None, gapAbs=None, **_):
@@ -85,15 +86,26 @@ def plane(g: dict, verbraucher: list[dict], km: float, modul3: bool, mit_pv: boo
                  "kwh_haus": round(float(plan.entladen_kw.sum()) * DT_H, 1)}
 
 
+def ladestand_heute(g: dict, kwh: float, mit_pv: bool) -> float:
+    """Ladestand jetzt, wenn der Speicher um Mitternacht leer war und seitdem PV-Überschuss für die Haushaltslast gespeichert hat."""
+    b = g["bisher"]
+    if not (mit_pv and b and b["pv"]):
+        return 0.0
+    return float(eigenverbrauch(Speicher(kwh, kwh * C_RATE), np.array(b["last"]), np.array(b["pv"]), len(b["pv"]), 0.0).ladestand_kwh[-1])
+
+
 def mit_speicher(g: dict, verbraucher: list[dict], ordner: Path, schluessel: list, kwh: float, **einstellungen) -> tuple[list[dict], dict]:
     """Wie ``plane``, merkt sich aber den virtuellen Ladestand und rechnet je Viertelstunde und Einstellung nur einmal."""
     datei, start = ordner / "speicher.json", g["zeit"][0]
     alt = json.loads(datei.read_text(encoding="utf-8")) if datei.exists() else None
     schluessel = json.loads(json.dumps([VERSION, g["erstellt"], kwh, *schluessel]))
+    if alt is not None and alt["schluessel"][0] != VERSION:
+        alt = None
     if alt is not None and alt["schluessel"] == schluessel:
         return alt["verbraucher"], alt["speicher"]
-    start_kwh = 0.0
-    if alt is not None:
+    if alt is None:
+        start_kwh = ladestand_heute(g, kwh, einstellungen["mit_pv"])
+    else:
         if alt["zeit"][0] == start:             # gleiche Viertelstunde, andere Einstellung
             start_kwh = alt["start_kwh"]
         else:                                   # Ladestand, den der letzte Plan für jetzt vorsieht, sonst sein letzter Wert

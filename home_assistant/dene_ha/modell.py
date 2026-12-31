@@ -49,6 +49,12 @@ def sonne(gti: dict[int, float], jetzt: int) -> dict:
             "kw": [round(float(p), 2) for p in pv_leistung([gti[t] for t in zeit])], "ertrag_kwh": ertrag}
 
 
+def bisher(gti: dict[int, float], jetzt: int) -> dict:
+    """PV-Leistung und Haushaltslast heute von Mitternacht bis jetzt, für den Ladestand beim ersten Einschalten des Speichers."""
+    ts = [t for t in sorted(gti) if t < jetzt and lokal(t).date() == lokal(jetzt).date()]
+    return {"pv": pv_leistung([gti[t] for t in ts]).tolist(), "last": standardprofil(ts).tolist() if ts else []}
+
+
 def grundlage(ts: list[int], boerse_ct: list[float], gti: dict[int, float] | None) -> dict:
     """Preise mit variablem („on“) und festem („off“) Netzentgelt, PV-Leistung, Haushaltslast, Wetter und Geräteprofile."""
     if len(ts) != len(boerse_ct) or any(b - a != VH for a, b in zip(ts, ts[1:])):
@@ -63,6 +69,7 @@ def grundlage(ts: list[int], boerse_ct: list[float], gti: dict[int, float] | Non
         # Anteil der einzeln gerechneten Geräte am Haushaltsverbrauch, wird wie in der App herausgerechnet
         "anteil": {n: haushalt.geraete_kwh([n]) / haushalt.VERBRAUCH_KWH for n in ("Waschtrockner", "Spülmaschine")},
         "sonne": sonne(gti, ts[0]) if gti else None,
+        "bisher": bisher(gti, ts[0]) if gti else None,
         "profile": {n: list(geraete.STANDARD_GERAETE[n].profil_kw) for n in ("Waschtrockner", "Spülmaschine")},
         "eauto": {"kw": geraete.EAUTO_WALLBOX_KW, "kwh_100km": geraete.EAUTO_VERBRAUCH_KWH_100KM},
     }

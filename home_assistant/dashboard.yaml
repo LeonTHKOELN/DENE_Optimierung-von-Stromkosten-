@@ -483,19 +483,15 @@ views:
             now: {show: true, label: jetzt}
             # Gestapelt wird hier von Hand (Flächen von hinten nach vorn), weil Balken in älteren Kartenversionen Lücken haben
             yaxis:
-              - {id: leistung, min: "~-5", max: "~5", decimals: 1, apex_config: {tickAmount: 4, title: {text: "Leistung in kW"}}}
-              - id: stand
-                min: "~-10"
-                max: "~10"
-                opposite: true
-                apex_config:
+              - {min: "~-1", max: "~1", decimals: 1, apex_config: {forceNiceScale: true, title: {text: "Leistung in kW"}}}
+            apex_config:
                   tickAmount: 4
                   title: {text: "Ladestand in kWh"}
                   labels:
                     formatter: |
                       EVAL:function (v) { return v < 0 ? "" : v.toFixed(0); }
             apex_config:
-              chart: {height: 280px}
+              chart: {height: 240px}
               legend: {show: true, position: bottom}
               fill: {type: solid, opacity: 1}
               xaxis:
@@ -503,13 +499,12 @@ views:
               tooltip:
                 y:
                   formatter: |
-                    EVAL:function (v, o) { if (v === null || v === undefined) return "–"; const n = o.series && o.series[1]; const w = o.seriesIndex === 0 && n ? v - n[o.dataPointIndex] : v; return Math.abs(w).toFixed(1).replace(".", ",") + (o.seriesIndex === 3 ? " kWh" : " kW"); }
+                    EVAL:function (v, o) { if (v === null || v === undefined) return "–"; const n = o.series && o.series[1]; const w = o.seriesIndex === 0 && n ? v - n[o.dataPointIndex] : v; return Math.abs(w).toFixed(1).replace(".", ",") + " kW"; }
             all_series_config: {extend_to: false, curve: stepline, show: {legend_value: false}}
             series:
               - entity: sensor.dene_optimierung
                 name: Lädt aus dem Netz
                 type: area
-                yaxis_id: leistung
                 stroke_width: 0
                 opacity: 1
                 color: "#78909c"
@@ -518,7 +513,6 @@ views:
               - entity: sensor.dene_optimierung
                 name: Lädt aus PV
                 type: area
-                yaxis_id: leistung
                 stroke_width: 0
                 opacity: 1
                 color: "#f9a825"
@@ -527,19 +521,37 @@ views:
               - entity: sensor.dene_optimierung
                 name: Entlädt ins Haus
                 type: area
-                yaxis_id: leistung
                 stroke_width: 0
                 opacity: 1
                 color: "#00897b"
                 data_generator: |
                   const a = entity.attributes, p = a.speicher; if (!p) return []; return a.zeit.map((t, i) => [t * 1000, -p.entlaedt[i]]);
+          - type: custom:apexcharts-card
+            grid_options: {columns: full}
+            header: {show: false}
+            graph_span: 36h
+            span: {start: hour}
+            now: {show: true, label: jetzt}
+            yaxis:
+              - {min: 0, max: "~2", decimals: 1, apex_config: {forceNiceScale: true, title: {text: "Ladestand in kWh"}}}
+            apex_config:
+              chart: {height: 200px}
+              legend: {show: true, position: bottom, showForSingleSeries: true}
+              xaxis:
+                labels: {datetimeFormatter: {day: "dd.MM.", hour: "HH:mm"}}
+              tooltip:
+                y:
+                  formatter: |
+                    EVAL:function (v) { return v === null || v === undefined ? "–" : v.toFixed(1).replace(".", ",") + " kWh"; }
+            all_series_config: {extend_to: false, show: {legend_value: false}}
+            series:
               - entity: sensor.dene_optimierung
                 name: Ladestand
-                type: line
-                yaxis_id: stand
+                type: area
                 curve: straight
-                stroke_width: 3
-                color: "#263238"
+                stroke_width: 2
+                opacity: 0.25
+                color: "#00897b"
                 data_generator: |
                   const a = entity.attributes, p = a.speicher; if (!p) return []; return a.zeit.map((t, i) => [t * 1000, p.stand[i]]);
           - type: markdown

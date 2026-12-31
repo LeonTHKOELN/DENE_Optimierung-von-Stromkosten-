@@ -23,6 +23,8 @@ dabei mit der entgangenen Einspeisevergütung (7,7 ct/kWh, 0 bei negativem Börs
 
 **Batteriespeicher:** Mit eingeschaltetem Speicher plant dieselbe Optimierung wie in der Streamlit-App alle Verbraucher gemeinsam.
 Angezeigt werden dann die Kosten des ganzen Haushalts und der Ladestand. Er lädt nur PV-Überschuss, auf Wunsch auch Netzstrom.
+Beim ersten Einschalten wird der Ladestand ab Mitternacht nachgerechnet: leerer Speicher um 0 Uhr, danach PV-Überschuss über dem
+Standardlastprofil laden und bei Bedarf entladen (ohne E-Auto). Später folgt er dem jeweils letzten Plan.
 
 **Diagramme:** „Wer deckt die Grundlast?“ teilt das Standardlastprofil H25 auf Solar, Speicher und Netz auf. Solar- und Speicherstrom
 gehen dabei zuerst in die Grundlast, erst der Rest in die Geräte. Das Speicherdiagramm zeigt Laden, Entladen und Ladestand.

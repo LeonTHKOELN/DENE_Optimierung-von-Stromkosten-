@@ -187,8 +187,8 @@ def test_speicher_plan(monkeypatch, tmp_path, netz):
     s = a["speicher"]
     assert a["stand"] == "OK" and a["hinweis"] == "" and s["ersparnis_eur"] > 0
     assert len(s["stand"]) == len(a["zeit"]) and min(s["stand"]) >= -0.001 and max(s["stand"]) <= 10.001
-    nachts = max(x for t, x in zip(a["zeit"], s["stand"]) if plan.lokal(t).hour == 5)
-    assert nachts > 1 if netz == "on" else nachts < 0.01              # nur mit Netzladen nachts gefüllt
+    abends, nachts = (next(x for t, x in zip(a["zeit"], s["stand"]) if plan.lokal(t).hour == h) for h in (23, 5))
+    assert nachts > abends + 1 if netz == "on" else nachts <= abends  # nur mit Netzladen nachts gefüllt
     # Ladestand folgt aus Laden und Entladen, Speicherstrom deckt höchstens die Grundlast
     eta = 0.9 ** 0.5
     for i in range(len(s["stand"]) - 1):
@@ -208,6 +208,20 @@ def test_speicher_und_cbc_gleich_gut(monkeypatch, tmp_path):
     monkeypatch.setattr(speicher, "_highs", speicher.pulp.PULP_CBC_CMD)
     b = start.ausgabe(SPEICHER, JETZT, tmp_path / "b")["speicher"]
     assert a["plan_eur"] == pytest.approx(b["plan_eur"], abs=0.011)
+
+
+def test_speicher_enthaelt_solarstrom_von_heute(monkeypatch, tmp_path):
+    pytest.importorskip("highspy")
+    _quellen(monkeypatch, MORGEN_24, gti=lambda z: 500.0 if 10 <= z.hour < 12 and z.year == 2026 else 0.0)
+    def stand(ordner, *arg, um=JETZT):
+        return start.ausgabe([*SPEICHER, *arg], um, tmp_path / ordner)["speicher"]["stand"][0]
+    # von Hand: 2 h Überschuss laden, danach deckt der Speicher die Grundlast bis 15:45 Uhr
+    ts = range(_unix(2026, 12, 31), _unix(2026, 12, 31, 15, 45), 900)
+    last = dict(zip(ts, modell.standardprofil(list(ts))))
+    kw, eta = float(modell.pv_leistung([500.0])[0]), 0.9 ** 0.5
+    soll = sum(eta * (kw - x) / 4 if 10 <= plan.lokal(t).hour < 12 else -x / eta / 4 for t, x in last.items() if plan.lokal(t).hour >= 10)
+    assert stand("a") == pytest.approx(soll, abs=0.02) and soll > 1
+    assert stand("b", "pv=off") == 0 and stand("c", um=_unix(2026, 12, 31, 9)) == 0 and stand("d", um=_unix(2026, 12, 31)) == 0
 
 
 def test_speicher_ladestand_laeuft_weiter(monkeypatch, tmp_path):

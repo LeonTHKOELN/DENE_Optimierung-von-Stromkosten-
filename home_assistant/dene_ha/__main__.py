@@ -16,7 +16,7 @@ from pathlib import Path
 from . import live
 from .plan import deckung, lastgaenge, lokal, vergleiche
 
-VERSION = 4                                     # bei neuem Inhalt von grundlage.json erhöhen
+VERSION = 5                                     # bei neuem Inhalt von grundlage.json erhöhen
 ORDNER = Path(__file__).resolve().parents[2] / "daten" / "cache" / "home_assistant"
 STANDARD = {"km": "31", "pv": "on", "modul3": "on", "eauto": "07:00", "waschtrockner": "20:00", "spuelmaschine": "07:00",
             "speicher": "off", "speicher_kwh": "10", "netzladen": "off", "eauto_tag": "Morgen", "waschtrockner_tag": "Morgen", "spuelmaschine_tag": "Morgen", "aus": ""}
