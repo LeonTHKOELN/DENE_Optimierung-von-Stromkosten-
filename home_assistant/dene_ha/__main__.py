@@ -14,12 +14,12 @@ from datetime import time
 from pathlib import Path
 
 from . import live
-from .plan import deckung, lastgaenge, lokal, vergleiche
+from .plan import deckung, lastgaenge, lokal, restlast, vergleiche
 
-VERSION = 6                                     # bei neuem Inhalt von grundlage.json erhöhen
+VERSION = 7                                     # bei neuem Inhalt von grundlage.json erhöhen
 ORDNER = Path(__file__).resolve().parents[2] / "daten" / "cache" / "home_assistant"
 STANDARD = {"km": "31", "pv": "on", "modul3": "on", "eauto": "07:00", "waschtrockner": "20:00", "spuelmaschine": "07:00",
-            "speicher": "off", "speicher_kwh": "10", "netzladen": "off", "eauto_tag": "Morgen", "waschtrockner_tag": "Morgen", "spuelmaschine_tag": "Morgen", "aus": ""}
+            "speicher": "off", "speicher_kwh": "10", "netzladen": "off", "waermepumpe": "off", "wp_min": "19", "wp_max": "22", "eauto_tag": "Morgen", "waschtrockner_tag": "Morgen", "spuelmaschine_tag": "Morgen", "aus": ""}
 NAMEN = {"eauto": "E-Auto", "waschtrockner": "Waschtrockner", "spuelmaschine": "Spülmaschine"}
 
 
@@ -38,6 +38,12 @@ def speicher_einstellungen(argumente: list[str]) -> tuple[bool, float, bool]:
     """(Speicher an, Kapazität in kWh, Laden aus dem Netz erlaubt)."""
     w = STANDARD | {k: v for k, _, v in (a.partition("=") for a in argumente) if v not in ("", "unknown", "unavailable")}
     return w["speicher"] == "on", float(w["speicher_kwh"]), w["netzladen"] == "on"
+
+
+def waermepumpe_einstellungen(argumente: list[str]) -> tuple[float, float] | None:
+    """Komfortband in °C, ``None`` ohne Wärmepumpe."""
+    w = STANDARD | {k: v for k, _, v in (a.partition("=") for a in argumente) if v not in ("", "unknown", "unavailable")}
+    return (float(w["wp_min"]), float(w["wp_max"])) if w["waermepumpe"] == "on" else None
 
 
 def _grundlage(start: int, jetzt: float, ordner: Path) -> dict | None:
@@ -59,7 +65,11 @@ def _grundlage(start: int, jetzt: float, ordner: Path) -> dict | None:
         gti = live.einstrahlung(ordner)
     except (OSError, KeyError):
         gti = None
-    g = {"version": VERSION, "erstellt": jetzt, **grundlage(ts, [preis[t] for t in ts], gti)}
+    try:
+        aussen = live.aussentemperatur(ordner) if gti is not None else None
+    except (OSError, KeyError):
+        aussen = None
+    g = {"version": VERSION, "erstellt": jetzt, **grundlage(ts, [preis[t] for t in ts], gti, aussen)}
     ordner.mkdir(parents=True, exist_ok=True)
     neu = datei.with_suffix(f".{os.getpid()}.tmp")
     neu.write_text(json.dumps(g), encoding="utf-8")
@@ -80,17 +90,28 @@ def ausgabe(argumente: list[str], jetzt: float, ordner: Path = ORDNER) -> dict:
     if g["pv"] is None:
         hinweis = "Wettervorhersage nicht verfügbar" + (", gerechnet ohne PV." if mit_pv else ".")
     erg, speicher = vergleiche(g, km, fertig, modul3, mit_pv), None
+    band, waerme = waermepumpe_einstellungen(argumente), None
     an, kwh, netzladen = speicher_einstellungen(argumente)
     if an:
         try:
             from .speicher import mit_speicher  # erst hier: lädt pandas und den Löser
-            erg["verbraucher"], speicher = mit_speicher(
-                g, erg["verbraucher"], ordner, sorted(argumente), kwh, km=km, modul3=modul3, mit_pv=mit_pv, netzladen=netzladen)
+            erg["verbraucher"], speicher, waerme = mit_speicher(
+                g, erg["verbraucher"], ordner, sorted(argumente), kwh, band, km=km, modul3=modul3, mit_pv=mit_pv, netzladen=netzladen)
         except Exception as fehler:             # dann wenigstens die Zeiten ohne Speicher zeigen
             hinweis = f"{hinweis} Speicher nicht gerechnet: {type(fehler).__name__}: {fehler}"[:400].strip()
+    last = lastgaenge(g, erg["verbraucher"])
+    if band is not None and speicher is None:
+        try:
+            from .heizung import allein
+            haus = [sum(x) for x in zip(restlast(g, fertig), *last.values())]
+            waerme = allein(g, haus, ordner, sorted(argumente), modul3, mit_pv, *band)
+        except Exception as fehler:             # dann wenigstens alles andere zeigen
+            hinweis = f"{hinweis} Wärmepumpe nicht gerechnet: {type(fehler).__name__}: {fehler}"[:400].strip()
+    if waerme is not None:
+        last["Wärmepumpe"] = [round(a + b, 2) for a, b in zip(waerme["heizen"], waerme["warmwasser"])]
     return {"stand": "OK", "hinweis": hinweis, "berechnet": f"{lokal(jetzt):%H:%M}", "sonne": g["sonne"],
             "deckung": deckung(g, fertig, mit_pv, speicher and speicher["entlaedt"]),
-            "last": lastgaenge(g, erg["verbraucher"]), "speicher": speicher, **erg}
+            "last": last, "speicher": speicher, "waermepumpe": waerme, **erg}
 
 
 if __name__ == "__main__":

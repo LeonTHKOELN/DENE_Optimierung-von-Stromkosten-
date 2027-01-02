@@ -16,42 +16,49 @@ views:
             color: red
             tap_action: {action: toggle}
             icon_tap_action: {action: toggle}
-            grid_options: {columns: 6}
+            grid_options: {columns: 9}
           - type: tile
             entity: input_boolean.dene_waschtrockner_an
             name: Waschtrockner
             color: purple
             tap_action: {action: toggle}
             icon_tap_action: {action: toggle}
-            grid_options: {columns: 6}
+            grid_options: {columns: 9}
           - type: tile
             entity: input_boolean.dene_spuelmaschine_an
             name: Spülmaschine
             color: deep-orange
             tap_action: {action: toggle}
             icon_tap_action: {action: toggle}
-            grid_options: {columns: 6}
+            grid_options: {columns: 9}
           - type: tile
             entity: input_boolean.dene_modul3
             name: Netzentgelt § 14a
             color: blue
             tap_action: {action: toggle}
             icon_tap_action: {action: toggle}
-            grid_options: {columns: 6}
+            grid_options: {columns: 9}
           - type: tile
             entity: input_boolean.dene_pv
             name: PV mitrechnen
             color: amber
             tap_action: {action: toggle}
             icon_tap_action: {action: toggle}
-            grid_options: {columns: 6}
+            grid_options: {columns: 9}
           - type: tile
             entity: input_boolean.dene_speicher
             name: Batteriespeicher
             color: teal
             tap_action: {action: toggle}
             icon_tap_action: {action: toggle}
-            grid_options: {columns: 6}
+            grid_options: {columns: 9}
+          - type: tile
+            entity: input_boolean.dene_waermepumpe
+            name: Wärmepumpe
+            color: indigo
+            tap_action: {action: toggle}
+            icon_tap_action: {action: toggle}
+            grid_options: {columns: 9}
       - type: grid
         visibility:
           - condition: state
@@ -320,7 +327,7 @@ views:
             grid_options: {columns: full}
             content: |
               {% set s = state_attr('sensor.dene_optimierung', 'sonne') %}
-              {% if s %}Ertrag der 7,2-kWp-Anlage: heute **{{ s.ertrag_kwh.heute | string | replace('.', ',') }} kWh**, morgen **{{ s.ertrag_kwh.morgen | string | replace('.', ',') }} kWh**. Vorhersage: Open-Meteo/DWD.{% elif states('sensor.dene_optimierung') == 'OK' %}Keine Wettervorhersage verfügbar.{% endif %}
+              {% if s %}Ertrag der 7,2-kWp-Anlage: heute **{{ s.ertrag_kwh.heute | string | replace('.', ',') }} kWh**, morgen **{{ s.ertrag_kwh.morgen | string | replace('.', ',') }} kWh**. Vorhersage für Hameln: Open-Meteo/DWD.{% elif states('sensor.dene_optimierung') == 'OK' %}Keine Wettervorhersage verfügbar.{% endif %}
           - type: heading
             heading: Lastprofil mit E-Auto und Geräten
             heading_style: title
@@ -342,7 +349,7 @@ views:
               tooltip:
                 y:
                   formatter: |
-                    EVAL:function (v, o) { if (v === null || v === undefined) return "–"; const n = o.series && o.series[o.seriesIndex + 1]; const w = o.seriesIndex < 3 && n ? v - n[o.dataPointIndex] : v; return w.toFixed(1).replace(".", ",") + " kW"; }
+                    EVAL:function (v, o) { if (v === null || v === undefined) return "–"; const n = o.series && o.series[o.seriesIndex + 1]; const w = o.seriesIndex < 4 && n ? v - n[o.dataPointIndex] : v; return w.toFixed(1).replace(".", ",") + " kW"; }
             all_series_config: &lastprofil_s {extend_to: false, curve: stepline, show: {legend_value: false}}
             series:
               - &l_spuel
@@ -353,7 +360,7 @@ views:
                 opacity: 1
                 color: "#ef6c00"
                 data_generator: |
-                  const a = entity.attributes, d = a.deckung; if (!d) return []; const l = a.last || {}; return a.zeit.map((t, i) => [t * 1000, ["Spülmaschine", "Waschtrockner", "E-Auto"].reduce((x, n) => x + (l[n] ? l[n][i] : 0), d.solar[i] + d.speicher[i] + d.netz[i])]);
+                  const a = entity.attributes, d = a.deckung; if (!d) return []; const l = a.last || {}; return a.zeit.map((t, i) => [t * 1000, ["Spülmaschine", "Waschtrockner", "E-Auto", "Wärmepumpe"].reduce((x, n) => x + (l[n] ? l[n][i] : 0), d.solar[i] + d.speicher[i] + d.netz[i])]);
               - &l_wasch
                 entity: sensor.dene_optimierung
                 name: Waschtrockner
@@ -362,7 +369,7 @@ views:
                 opacity: 1
                 color: "#8e24aa"
                 data_generator: |
-                  const a = entity.attributes, d = a.deckung; if (!d) return []; const l = a.last || {}; return a.zeit.map((t, i) => [t * 1000, ["Waschtrockner", "E-Auto"].reduce((x, n) => x + (l[n] ? l[n][i] : 0), d.solar[i] + d.speicher[i] + d.netz[i])]);
+                  const a = entity.attributes, d = a.deckung; if (!d) return []; const l = a.last || {}; return a.zeit.map((t, i) => [t * 1000, ["Waschtrockner", "E-Auto", "Wärmepumpe"].reduce((x, n) => x + (l[n] ? l[n][i] : 0), d.solar[i] + d.speicher[i] + d.netz[i])]);
               - &l_eauto
                 entity: sensor.dene_optimierung
                 name: E-Auto
@@ -371,7 +378,16 @@ views:
                 opacity: 1
                 color: "#c62828"
                 data_generator: |
-                  const a = entity.attributes, d = a.deckung; if (!d) return []; const l = a.last || {}; return a.zeit.map((t, i) => [t * 1000, ["E-Auto"].reduce((x, n) => x + (l[n] ? l[n][i] : 0), d.solar[i] + d.speicher[i] + d.netz[i])]);
+                  const a = entity.attributes, d = a.deckung; if (!d) return []; const l = a.last || {}; return a.zeit.map((t, i) => [t * 1000, ["E-Auto", "Wärmepumpe"].reduce((x, n) => x + (l[n] ? l[n][i] : 0), d.solar[i] + d.speicher[i] + d.netz[i])]);
+              - &l_wp
+                entity: sensor.dene_optimierung
+                name: Wärmepumpe
+                type: area
+                stroke_width: 0
+                opacity: 1
+                color: "#3949ab"
+                data_generator: |
+                  const a = entity.attributes, d = a.deckung; if (!d) return []; const l = a.last || {}; return a.zeit.map((t, i) => [t * 1000, ["Wärmepumpe"].reduce((x, n) => x + (l[n] ? l[n][i] : 0), d.solar[i] + d.speicher[i] + d.netz[i])]);
               - &l_grund
                 entity: sensor.dene_optimierung
                 name: Grundlast
@@ -399,12 +415,12 @@ views:
             apex_config: *lastprofil_a
             all_series_config: *lastprofil_s
             visibility: [{condition: state, entity: input_boolean.dene_pv, state: "off"}]
-            series: [*l_spuel, *l_wasch, *l_eauto, *l_grund]
+            series: [*l_spuel, *l_wasch, *l_eauto, *l_wp, *l_grund]
           - type: markdown
             text_only: true
             grid_options: {columns: full}
             content: |
-              Grundlast nach Standardlastprofil H25, dazu E-Auto und Geräte zu ihrer besten Zeit.{% if is_state('input_boolean.dene_pv', 'on') %} Liegt die grüne Linie über den Flächen, deckt die PV-Anlage alles.{% endif %}
+              Grundlast nach Standardlastprofil H25, dazu E-Auto und Geräte zu ihrer besten Zeit{% if is_state('input_boolean.dene_waermepumpe', 'on') %} und die optimierte Wärmepumpe{% endif %}.{% if is_state('input_boolean.dene_pv', 'on') %} Liegt die grüne Linie über den Flächen, deckt die PV-Anlage alles.{% endif %}
           - type: heading
             heading: Wer deckt die Grundlast?
             heading_style: title
@@ -491,6 +507,125 @@ views:
               {% if d %}{% for tag, x in d.kwh.items() %}{{ 'Heute noch' if tag == 'heute' else 'Morgen' }}: Grundlast **{{ k(x.last) }}**, davon {% if is_state('input_boolean.dene_pv', 'on') %}{{ k(x.solar) }} Solar, {% endif %}{{ k(x.speicher) }} Speicher, {{ k(x.netz) }} Netz. {% endfor %}
 
               Grundlast: BDEW-Standardlastprofil H25 für den jeweiligen Monat, ohne E-Auto und ohne die oben gewählten Geräte.{% endif %}
+      - type: grid
+        column_span: 3
+        visibility:
+          - condition: state
+            entity: input_boolean.dene_waermepumpe
+            state: "on"
+        cards:
+          - type: heading
+            heading: Wärmepumpe
+            heading_style: title
+            icon: mdi:heat-pump
+          - type: markdown
+            grid_options: {columns: 12}
+            content: |
+              {% set w = state_attr('sensor.dene_optimierung', 'waermepumpe') %}
+              {% macro k(x) %}{{ x | string | replace('.', ',') }}{% endmacro %}
+              {% macro eur(x) %}{{ '%.2f' | format(x) | replace('.', ',') }} €{% endmacro %}
+              {% if w %}{% if w.plan_eur is defined %}
+              ## Optimiert: {{ eur(w.plan_eur) }}
+              statt {{ eur(w.normal_eur) }} mit normalem Thermostat, du sparst **{{ eur(w.ersparnis_eur) }}**
+              {% else %}
+              ## Zusammen mit dem Speicher geplant
+              {% endif %}
+
+              {{ k(w.kwh) }} kWh Strom statt {{ k(w.kwh_thermostat) }} kWh{% if w.kwh_heizstab %}, davon {{ k(w.kwh_heizstab) }} kWh Heizstab{% endif %}
+
+              Raum {{ k(w.raum_min) }} bis {{ k(w.raum_max) }} °C, draußen {{ w.aussen_min }} bis {{ w.aussen_max }} °C
+              {% else %}Die Wärmepumpe wird gerechnet. Bleibt das so, steht der Grund unter dem Strompreis.{% endif %}
+          - type: entities
+            grid_options: {columns: 12}
+            entities:
+              - input_number.dene_wp_min
+              - input_number.dene_wp_max
+          - type: custom:apexcharts-card
+            grid_options: {columns: full}
+            header: {show: false}
+            graph_span: 36h
+            span: {start: hour}
+            now: {show: true, label: jetzt}
+            yaxis:
+              - {min: 0, max: "~2", decimals: 1, apex_config: {forceNiceScale: true, title: {text: "Strom in kW"}}}
+            apex_config:
+              chart: {height: 260px}
+              legend: {show: true, position: bottom}
+              fill: {type: solid, opacity: 1}
+              xaxis:
+                labels: {datetimeFormatter: {day: "dd.MM.", hour: "HH:mm"}}
+              tooltip:
+                y:
+                  formatter: |
+                    EVAL:function (v, o) { if (v === null || v === undefined) return "–"; const n = o.series && o.series[1]; const w = o.seriesIndex === 0 && n ? v - n[o.dataPointIndex] : v; return w.toFixed(1).replace(".", ",") + " kW"; }
+            all_series_config: {extend_to: false, show: {legend_value: false}}
+            series:
+              - entity: sensor.dene_optimierung
+                name: Warmwasser
+                type: area
+                curve: stepline
+                stroke_width: 0
+                opacity: 1
+                color: "#00acc1"
+                data_generator: |
+                  const a = entity.attributes, p = a.waermepumpe; if (!p) return []; return a.zeit.map((t, i) => [t * 1000, p.heizen[i] + p.warmwasser[i]]);
+              - entity: sensor.dene_optimierung
+                name: Heizen
+                type: area
+                curve: stepline
+                stroke_width: 0
+                opacity: 1
+                color: "#3949ab"
+                data_generator: |
+                  const a = entity.attributes, p = a.waermepumpe; if (!p) return []; return a.zeit.map((t, i) => [t * 1000, p.heizen[i]]);
+              - entity: sensor.dene_optimierung
+                name: Normaler Thermostat
+                type: line
+                curve: stepline
+                stroke_width: 2
+                color: "#9e9e9e"
+                data_generator: |
+                  const a = entity.attributes, p = a.waermepumpe; if (!p) return []; return a.zeit.map((t, i) => [t * 1000, p.thermostat[i]]);
+          - type: custom:apexcharts-card
+            grid_options: {columns: full}
+            header: {show: false}
+            graph_span: 36h
+            span: {start: hour}
+            now: {show: true, label: jetzt}
+            yaxis:
+              - {min: "~18", max: "~23", decimals: 1, apex_config: {forceNiceScale: true, title: {text: "Raum in °C"}}}
+            apex_config:
+              chart: {height: 220px}
+              legend: {show: true, position: bottom}
+              xaxis:
+                labels: {datetimeFormatter: {day: "dd.MM.", hour: "HH:mm"}}
+              tooltip:
+                y:
+                  formatter: |
+                    EVAL:function (v) { return v === null || v === undefined ? "–" : v.toFixed(1).replace(".", ",") + " °C"; }
+            all_series_config: {extend_to: false, show: {legend_value: false}}
+            series:
+              - entity: sensor.dene_optimierung
+                name: Raumtemperatur optimiert
+                type: line
+                curve: straight
+                stroke_width: 2
+                color: "#3949ab"
+                data_generator: |
+                  const a = entity.attributes, p = a.waermepumpe; if (!p) return []; return a.zeit.map((t, i) => [t * 1000, p.raum[i]]);
+              - entity: sensor.dene_optimierung
+                name: Mit normalem Thermostat
+                type: line
+                curve: straight
+                stroke_width: 2
+                color: "#9e9e9e"
+                data_generator: |
+                  const a = entity.attributes, p = a.waermepumpe; if (!p) return []; return a.zeit.map((t, i) => [t * 1000, p.raum_thermostat[i]]);
+          - type: markdown
+            text_only: true
+            grid_options: {columns: full}
+            content: |
+              Das Haus dient als Wärmespeicher: Es wird geheizt, wenn Strom billig ist, und kühlt ab, wenn er teuer ist. Raumtemperatur gerechnet, nicht gemessen. Der normale Thermostat hält 20,5 °C.
       - type: grid
         column_span: 3
         visibility:

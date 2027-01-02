@@ -4,7 +4,7 @@ Beide Reihen kommen als {Unix-Zeit des Viertelstundenbeginns: Wert}. Antworten w
 bei einer Störung gilt der letzte Stand weiter.
 
     Börsenpreis   https://api.energy-charts.info   Gebotszone DE-LU, EUR/MWh, hier umgerechnet in ct/kWh
-    Einstrahlung  https://open-meteo.com           W/m² auf die Modulfläche, CC BY 4.0
+    Wetter        https://open-meteo.com           W/m² auf die Modulfläche und Außentemperatur, CC BY 4.0
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ ZONE = ZoneInfo("Europe/Berlin")
 VH = 900                                        # Viertelstunde in Sekunden
 CACHE_S = 600
 PAUSE_S = 3                                     # vor dem zweiten Versuch beim Börsenpreis
-STANDORT = {"latitude": 50.94, "longitude": 6.96}    # Köln, passend zum Netzentgelt von RheinNetz (Annahme)
+STANDORT = {"latitude": 52.08, "longitude": 9.39}     # Hameln, Standort von SFH28 (Daten-Logbuch, Wetter_Hameln_2026)
 MODUL = {"tilt": 35, "azimuth": 0}                   # 35° Süd wie im PV-Modell (Daten-Logbuch, PV_Anlage_SFH28)
 
 
@@ -74,9 +74,20 @@ def boersenpreis(heute: date, ordner: Path) -> dict[int, float]:
     return alt
 
 
+def _wetter(ordner: Path) -> dict:
+    return _abruf("wetter", "https://api.open-meteo.com/v1/dwd-icon",
+               {**STANDORT, **MODUL, "minutely_15": "global_tilted_irradiance", "hourly": "temperature_2m", "past_days": 0, "forecast_days": 3,
+                "timeformat": "unixtime", "timezone": "Europe/Berlin"}, ordner)
+
+
 def einstrahlung(ordner: Path) -> dict[int, float]:
     """W/m² auf die Modulfläche, heute und morgen. Open-Meteo stempelt das Ende des Intervalls, hier gilt der Beginn."""
-    d = _abruf("wetter", "https://api.open-meteo.com/v1/dwd-icon",
-               {**STANDORT, **MODUL, "minutely_15": "global_tilted_irradiance", "past_days": 0, "forecast_days": 3,
-                "timeformat": "unixtime", "timezone": "Europe/Berlin"}, ordner)["minutely_15"]
+    d = _wetter(ordner)["minutely_15"]
     return {int(t) - VH: float(g) for t, g in zip(d["time"], d["global_tilted_irradiance"]) if g is not None}
+
+
+def aussentemperatur(ordner: Path) -> dict[int, float]:
+    """°C in 2 m Höhe. Open-Meteo liefert Stundenwerte, dazwischen wird linear gerechnet."""
+    d = _wetter(ordner)["hourly"]
+    werte = sorted((int(t), float(x)) for t, x in zip(d["time"], d["temperature_2m"]) if x is not None)
+    return {t: a + (b - a) * (t - t0) / (t1 - t0) for (t0, a), (t1, b) in zip(werte, werte[1:]) for t in range(t0, t1, VH)}

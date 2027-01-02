@@ -55,16 +55,19 @@ def bisher(gti: dict[int, float], jetzt: int) -> dict:
     return {"pv": pv_leistung([gti[t] for t in ts]).tolist(), "last": standardprofil(ts).tolist() if ts else []}
 
 
-def grundlage(ts: list[int], boerse_ct: list[float], gti: dict[int, float] | None) -> dict:
+def grundlage(ts: list[int], boerse_ct: list[float], gti: dict[int, float] | None, aussen: dict[int, float] | None = None) -> dict:
     """Preise mit variablem („on“) und festem („off“) Netzentgelt, PV-Leistung, Haushaltslast, Wetter und Geräteprofile."""
     if len(ts) != len(boerse_ct) or any(b - a != VH for a, b in zip(ts, ts[1:])):
         raise ValueError("Die Börsenpreise haben Lücken")
     pv_da = gti is not None and all(t in gti for t in ts)
+    aussen_da = pv_da and aussen is not None and all(t in aussen for t in ts)
     return {
         "zeit": ts,
         "preis": {name: strompreis(ts, boerse_ct, modul3).tolist() for name, modul3 in (("on", True), ("off", False))},
         "verguetung": pv.einspeiseverguetung(pd.Series(boerse_ct, dtype=float)).tolist(),
         "pv": pv_leistung([gti[t] for t in ts]).tolist() if pv_da else None,
+        "strahlung": [gti[t] for t in ts] if pv_da else None,
+        "aussen": [round(aussen[t], 2) for t in ts] if aussen_da else None,
         "last": standardprofil(ts).tolist(),
         # Anteil der einzeln gerechneten Geräte am Haushaltsverbrauch, wird wie in der App herausgerechnet
         "anteil": {n: haushalt.geraete_kwh([n]) / haushalt.VERBRAUCH_KWH for n in ("Waschtrockner", "Spülmaschine")},

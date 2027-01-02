@@ -6,10 +6,12 @@ Wetter kommen live per API, Tarif, PV-Anlage, Haushaltslast und Geräteprofile a
 
 | Datei | Inhalt |
 |---|---|
-| `dene_ha/live.py` | Börsenpreis (Energy-Charts) und Einstrahlung (Open-Meteo, DWD ICON) |
+| `dene_ha/live.py` | Börsenpreis (Energy-Charts), Einstrahlung und Außentemperatur (Open-Meteo, DWD ICON) |
 | `dene_ha/modell.py` | Preise, PV-Überschuss und Profile aus `dene_shift`, einmal je Viertelstunde |
 | `dene_ha/plan.py` | Vergleich „jetzt“ und „beste Zeit“, Vereinfachungen |
 | `dene_ha/speicher.py` | Gemeinsame Planung mit Batteriespeicher (MILP), Vereinfachungen |
+| `dene_ha/heizung.py` | Wärmepumpe: normaler Thermostat gegen optimiert, Vereinfachungen |
+| `dene_ha/loeser.py` | Löser HiGHS statt CBC |
 | `packages/dene.yaml` | Einstellungen, Sensor `sensor.dene_optimierung`, Automation |
 | `dashboard.yaml` | Dashboard „DENE Optimierung“ (braucht die apexcharts-card) |
 
@@ -28,6 +30,10 @@ dabei mit der entgangenen Einspeisevergütung (7,7 ct/kWh, 0 bei negativem Börs
 Angezeigt werden dann Laden, Entladen und Ladestand, keine Kosten je Gerät. Er lädt nur PV-Überschuss, auf Wunsch auch Netzstrom.
 Beim ersten Einschalten wird der Ladestand ab Mitternacht nachgerechnet: leerer Speicher um 0 Uhr, danach PV-Überschuss über dem
 Standardlastprofil laden und bei Bedarf entladen (ohne E-Auto). Später folgt er dem jeweils letzten Plan.
+
+**Wärmepumpe:** Dasselbe Modell wie in der Streamlit-App (Gerät, Gebäude, Warmwasser, Heizstab), mit der vorhergesagten
+Außentemperatur für Hameln (Standort von SFH28, wie im Daten-Logbuch). Verglichen wird mit einem normalen Thermostat (20,5 °C), beide starten gleich. Die Rechnung dauert einige
+Sekunden. Raumtemperatur und Warmwasser sind gerechnet und laufen von Plan zu Plan weiter. Mit Batteriespeicher stehen keine Kosten dabei.
 
 **Diagramme:** „Wer deckt die Grundlast?“ teilt das Standardlastprofil H25 auf Solar, Speicher und Netz auf. Solar- und Speicherstrom
 gehen dabei zuerst in die Grundlast, erst der Rest in die Geräte. Das Speicherdiagramm zeigt Laden, Entladen und Ladestand.

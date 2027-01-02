@@ -8,6 +8,7 @@ Vereinfachungen
       ab Mitternacht nachgerechnet (``ladestand_heute``).
     - Strom, der am Ende im Speicher bleibt, wird mit dem mittleren Strompreis gutgeschrieben (wie im Modell).
     - Die Geräte laufen ohne Pause. Das E-Auto lädt aufgeteilt mit 4,14 bis 11 kW wie in der Streamlit-App, „jetzt“ am Stück mit 11 kW.
+    - Mit Wärmepumpe (``heizung.py``) plant das Modell sie gemeinsam mit allem anderen. „Jetzt“ heißt dort: normaler Thermostat.
 """
 from __future__ import annotations
 
@@ -16,26 +17,24 @@ import os
 from pathlib import Path
 
 import numpy as np
-import pulp
 
 from dene_shift import optimierung
 from dene_shift.speicher import C_RATE, Speicher, eigenverbrauch
 from dene_shift.geraete import DT_H, Geraet, lastgang
 
 from .live import VH
+from .loeser import highs
 from .plan import eauto_profil, ladeplan, restlast, zeitraum
 
-VERSION = 4                                     # bei neuem Inhalt von speicher.json erhöhen
-
-
-def _highs(msg=False, timeLimit=None, gapAbs=None, **_):
-    """Ersatz für CBC, das in Home Assistant nicht läuft (anderes Linux). Löst dieselbe Aufgabe."""
-    return pulp.HiGHS(msg=False, timeLimit=30, gapAbs=gapAbs or 0.01)
+VERSION = 5                                     # bei neuem Inhalt von speicher.json erhöhen
 
 
 def plane(g: dict, verbraucher: list[dict], km: float, modul3: bool, mit_pv: bool,
-          kwh: float, netzladen: bool, start_kwh: float) -> tuple[list[dict], dict]:
-    """(Verbraucher mit neuen Zeiten, Ergebnis des Speichers). ``verbraucher`` kommt aus ``plan.vergleiche``."""
+          kwh: float, netzladen: bool, start_kwh: float, wp=None) -> tuple[list[dict], dict, tuple | None]:
+    """(Verbraucher mit neuen Zeiten, Ergebnis des Speichers). ``verbraucher`` kommt aus ``plan.vergleiche``.
+
+    ``wp``: Auftrag aus ``heizung.auftrag``. Dann ist der dritte Wert (Betrieb optimiert, Betrieb mit Thermostat).
+    """
     ts, n = g["zeit"], len(g["zeit"])
     preis = np.array(g["preis"]["on" if modul3 else "off"])
     pv = np.array(g["pv"]) if mit_pv and g["pv"] is not None else np.zeros(n)
@@ -48,24 +47,29 @@ def plane(g: dict, verbraucher: list[dict], km: float, modul3: bool, mit_pv: boo
     sp = Speicher(kwh, kwh * C_RATE, netzladen=netzladen)
     start_kwh = sp.begrenze(start_kwh)
 
-    cbc, pulp.PULP_CBC_CMD = pulp.PULP_CBC_CMD, _highs
-    try:
+    with highs():
         erg = optimierung.optimiere(preis, geraete, fenster, grund, pv_kw=pv, verguetung_ct=verguetung, speicher=sp,
                                     n_plan=n, start_kwh=start_kwh,
-                                    eauto_flexibel=True, eauto_pmin_kw=g["eauto_pmin_kw"])
-    finally:
-        pulp.PULP_CBC_CMD = cbc
+                                    eauto_flexibel=True, eauto_pmin_kw=g["eauto_pmin_kw"], waermepumpe=wp)
     if erg.status != "Optimal":
         raise RuntimeError(f"kein optimaler Plan ({erg.status})")
 
     wert = max(float(preis.mean()), 0.0) * sp.eta
-    def kosten(last, plan, pv_kw) -> float:
-        saldo = grund + sum(last, np.zeros(n)) + plan.laden_kw - plan.entladen_kw - pv_kw
-        strom = float((np.maximum(saldo, 0) * preis - np.maximum(-saldo, 0) * verguetung).sum()) * DT_H
-        return round((strom - float(plan.ladestand_kwh[n] - plan.ladestand_kwh[0]) * wert) / 100, 2)
+    heizt = heizt_jetzt = None
+    if wp is not None:
+        from .heizung import referenz, waerme_ct
+        heizt, heizt_jetzt = erg.waermepumpe, referenz(wp)
+
+    def strom(b) -> np.ndarray:
+        return np.zeros(n) if b is None else b.strom_kw
+
+    def kosten(last, plan, pv_kw, b) -> float:
+        saldo = grund + strom(b) + sum(last, np.zeros(n)) + plan.laden_kw - plan.entladen_kw - pv_kw
+        netz = float((np.maximum(saldo, 0) * preis - np.maximum(-saldo, 0) * verguetung).sum()) * DT_H
+        return round((netz - float(plan.ladestand_kwh[n] - plan.ladestand_kwh[0]) * wert - (waerme_ct(wp, b, preis) if b is not None else 0)) / 100, 2)
     last_jetzt = [lastgang(n, x, 0) for x in geraete]
-    sp_jetzt = eigenverbrauch(sp, grund + sum(last_jetzt, np.zeros(n)), pv, n, start_kwh)
-    jetzt_eur, plan_eur = kosten(last_jetzt, sp_jetzt, pv), kosten(erg.last_kw.values(), erg.speicher, erg.pv_kw)
+    sp_jetzt = eigenverbrauch(sp, grund + strom(heizt_jetzt) + sum(last_jetzt, np.zeros(n)), pv, n, start_kwh)
+    jetzt_eur, plan_eur = kosten(last_jetzt, sp_jetzt, pv, heizt_jetzt), kosten(erg.last_kw.values(), erg.speicher, erg.pv_kw, heizt)
     starts = {x.name: int(np.flatnonzero(erg.last_kw[x.name] > 1e-6)[0]) for x in geraete}
     eauto_kw, sofort = erg.last_kw.get("E-Auto"), False
     plan, last, erzeugung = erg.speicher, sum(erg.last_kw.values(), np.zeros(n)), erg.pv_kw
@@ -73,7 +77,8 @@ def plane(g: dict, verbraucher: list[dict], km: float, modul3: bool, mit_pv: boo
         starts, plan_eur, sofort = dict.fromkeys(starts, 0), jetzt_eur, True
         eauto_kw = next((x for x, y in zip(last_jetzt, geraete) if y.name == "E-Auto"), None)
         plan, last, erzeugung = sp_jetzt, sum(last_jetzt, np.zeros(n)), pv
-    aus_pv = np.minimum(plan.laden_kw, np.maximum(erzeugung - grund - last, 0))
+        heizt = heizt_jetzt
+    aus_pv = np.minimum(plan.laden_kw, np.maximum(erzeugung - grund - strom(heizt) - last, 0))
 
     neu = []
     for v in verbraucher:
@@ -88,7 +93,7 @@ def plane(g: dict, verbraucher: list[dict], km: float, modul3: bool, mit_pv: boo
                  "stand": [round(float(x), 2) for x in plan.ladestand_kwh[:n]],
                  **{k: [round(float(x), 3) for x in r] for k, r in (("laedt_pv", aus_pv), ("laedt_netz", plan.laden_kw - aus_pv), ("entlaedt", plan.entladen_kw))},
                  "kwh_pv": round(float(aus_pv.sum()) * DT_H, 1), "kwh_netz": round(float((plan.laden_kw - aus_pv).sum()) * DT_H, 1),
-                 "kwh_haus": round(float(plan.entladen_kw.sum()) * DT_H, 1)}
+                 "kwh_haus": round(float(plan.entladen_kw.sum()) * DT_H, 1)}, (heizt, heizt_jetzt) if wp is not None else None
 
 
 def ladestand_heute(g: dict, kwh: float, mit_pv: bool) -> float:
@@ -99,15 +104,19 @@ def ladestand_heute(g: dict, kwh: float, mit_pv: bool) -> float:
     return float(eigenverbrauch(Speicher(kwh, kwh * C_RATE), np.array(b["last"]), np.array(b["pv"]), len(b["pv"]), 0.0).ladestand_kwh[-1])
 
 
-def mit_speicher(g: dict, verbraucher: list[dict], ordner: Path, schluessel: list, kwh: float, **einstellungen) -> tuple[list[dict], dict]:
-    """Wie ``plane``, merkt sich aber den virtuellen Ladestand und rechnet je Viertelstunde und Einstellung nur einmal."""
+def mit_speicher(g: dict, verbraucher: list[dict], ordner: Path, schluessel: list, kwh: float, band: tuple[float, float] | None = None,
+                 **einstellungen) -> tuple[list[dict], dict, dict | None]:
+    """Wie ``plane``, merkt sich aber den virtuellen Ladestand und rechnet je Viertelstunde und Einstellung nur einmal.
+
+    ``band``: Komfortband der Wärmepumpe in °C, ``None`` ohne Wärmepumpe. Der dritte Wert ist ihr Ergebnis.
+    """
     datei, start = ordner / "speicher.json", g["zeit"][0]
     alt = json.loads(datei.read_text(encoding="utf-8")) if datei.exists() else None
     schluessel = json.loads(json.dumps([VERSION, g["erstellt"], kwh, *schluessel]))
     if alt is not None and alt["schluessel"][0] < 3:      # davor war der Speicher am Anfang leer
         alt = None
     if alt is not None and alt["schluessel"] == schluessel:
-        return alt["verbraucher"], alt["speicher"]
+        return alt["verbraucher"], alt["speicher"], alt["waermepumpe"]
     if alt is None:
         start_kwh = ladestand_heute(g, kwh, einstellungen["mit_pv"])
     else:
@@ -115,9 +124,16 @@ def mit_speicher(g: dict, verbraucher: list[dict], ordner: Path, schluessel: lis
             start_kwh = alt["start_kwh"]
         else:                                   # Ladestand, den der letzte Plan für jetzt vorsieht, sonst sein letzter Wert
             start_kwh = dict(zip(alt["zeit"], alt["speicher"]["stand"])).get(start, alt["speicher"]["stand"][-1])
-    verbraucher, erg = plane(g, verbraucher, kwh=kwh, start_kwh=start_kwh, **einstellungen)
+    wp = waerme = None
+    if band is not None:
+        from . import heizung
+        wp = heizung.auftrag(g, ordner, *band)
+    verbraucher, erg, betrieb = plane(g, verbraucher, kwh=kwh, start_kwh=start_kwh, wp=wp, **einstellungen)
+    if wp is not None:
+        heizung.merke(g, ordner, wp, betrieb[0])
+        waerme = heizung.ergebnis(g, wp, *betrieb)
     neu = datei.with_suffix(f".{os.getpid()}.tmp")
     neu.write_text(json.dumps({"schluessel": schluessel, "zeit": g["zeit"], "start_kwh": start_kwh,
-                               "verbraucher": verbraucher, "speicher": erg}), encoding="utf-8")
+                               "verbraucher": verbraucher, "speicher": erg, "waermepumpe": waerme}), encoding="utf-8")
     neu.replace(datei)
-    return verbraucher, erg
+    return verbraucher, erg, waerme

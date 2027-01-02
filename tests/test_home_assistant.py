@@ -21,6 +21,7 @@ def _quellen(monkeypatch, bis, preis=lambda z: 10.0, gti=lambda z: 0.0):
     ts = range(_unix(2026, 12, 31), bis, 900)
     monkeypatch.setattr(live, "boersenpreis", lambda *_: {t: preis(plan.lokal(t)) for t in ts})
     monkeypatch.setattr(live, "einstrahlung", lambda *_: {t: gti(plan.lokal(t)) for t in ts})
+    monkeypatch.setattr(live, "aussentemperatur", lambda *_: {t: 2.0 + 3 * ((plan.lokal(t).hour - 2) % 24) / 24 for t in ts})
 
 
 def _je_name(a):
@@ -86,9 +87,9 @@ def test_eauto_aufgeteilt_wie_im_modell(monkeypatch):
     pytest.importorskip("highspy")
     import random
     import numpy as np
-    from dene_ha import speicher
+    from dene_ha import loeser
     from dene_shift.optimierung import Fenster, optimiere
-    monkeypatch.setattr(speicher.pulp, "PULP_CBC_CMD", speicher._highs)
+    monkeypatch.setattr(loeser.pulp, "PULP_CBC_CMD", loeser._highs)
     zufall = random.Random(3)
     for i in range(30):
         g, n = eauto(zufall.choice([5, 31, 60, 200])), zufall.randint(30, 110)
@@ -249,10 +250,10 @@ def test_speicher_plan(monkeypatch, tmp_path, netz):
 
 def test_speicher_und_cbc_gleich_gut(monkeypatch, tmp_path):
     pytest.importorskip("highspy")
-    from dene_ha import speicher
+    from dene_ha import loeser
     _quellen(monkeypatch, MORGEN_24, lambda z: 5.0 + z.hour % 7, lambda z: 500.0 if 9 <= z.hour < 14 else 0.0)
     a = start.ausgabe(SPEICHER, JETZT, tmp_path / "a")["speicher"]
-    monkeypatch.setattr(speicher, "_highs", speicher.pulp.PULP_CBC_CMD)
+    monkeypatch.setattr(loeser, "_highs", loeser.pulp.PULP_CBC_CMD)
     b = start.ausgabe(SPEICHER, JETZT, tmp_path / "b")["speicher"]
     assert a["plan_eur"] == pytest.approx(b["plan_eur"], abs=0.011)
 
@@ -293,7 +294,7 @@ def test_karten_auch_bei_fehlenden_werten(monkeypatch, tmp_path):
     texte = [k["content"] for x in ansicht["sections"] for k in x["cards"] if k["type"] == "markdown"]
     umgebung = jinja2.Environment(undefined=jinja2.StrictUndefined)
     _quellen(monkeypatch, MORGEN_24, lambda z: 2.0 if z.hour < 5 else 15.0)
-    for i, argumente in enumerate(([], SPEICHER, ["pv=off"], ["eauto_tag=Heute"], ["aus=eauto,waschtrockner,spuelmaschine"])):
+    for i, argumente in enumerate(([], SPEICHER, ["pv=off", "waermepumpe=on"], ["eauto_tag=Heute"], ["aus=eauto,waschtrockner,spuelmaschine"])):
         a = start.ausgabe(argumente, JETZT, tmp_path / str(i))
         texte_neu = [umgebung.from_string(x).render(states=lambda e: a["stand"], state_attr=lambda e, n: a.get(n), is_state=lambda *_: True)
                      for x in texte]
@@ -314,3 +315,54 @@ def test_lastgaenge_zur_besten_zeit(monkeypatch, tmp_path, argumente):
         an = [t for t, x in zip(a["zeit"], reihe) if x > 0]
         assert len(reihe) == len(a["zeit"]) and an[0] == v["start"] and an[-1] + 900 == v["ende"]
         assert sum(reihe) / 4 == pytest.approx(v["kwh"], abs=0.06)
+
+
+WP = ["waermepumpe=on", "wp_min=19.0", "wp_max=22.0"]
+
+
+@pytest.mark.parametrize("argumente", [[], ["pv=off"], SPEICHER])
+def test_waermepumpe(monkeypatch, tmp_path, argumente):
+    """Heizt bei billigem Strom vor, bleibt im Komfortband und spart gegenüber dem Thermostat."""
+    pytest.importorskip("highspy")
+    from dene_shift import waermepumpe as modell_wp
+    _quellen(monkeypatch, MORGEN_24, lambda z: 2.0 if z.hour < 6 or 11 <= z.hour < 15 else 25.0,
+             lambda z: 300.0 if 10 <= z.hour < 14 else 0.0)
+    a = start.ausgabe([*WP, *argumente], JETZT, tmp_path)
+    w, n = a["waermepumpe"], len(a["zeit"])
+    assert a["stand"] == "OK" and a["hinweis"] == ""
+    assert all(len(w[k]) == n for k in ("heizen", "warmwasser", "thermostat", "raum", "raum_thermostat"))
+    assert w["raum"][0] == w["raum_thermostat"][0] == 20.5 and 18.95 <= w["raum_min"] and w["raum_max"] <= 22.05
+    strom = [x + y for x, y in zip(w["heizen"], w["warmwasser"])]
+    assert a["last"]["Wärmepumpe"] == pytest.approx(strom, abs=0.011) and sum(strom) / 4 == pytest.approx(w["kwh"], abs=0.2)
+    if argumente == SPEICHER:
+        assert a["speicher"] and "plan_eur" not in w
+    else:
+        assert a["speicher"] is None and w["ersparnis_eur"] == pytest.approx(w["normal_eur"] - w["plan_eur"], abs=0.001) and w["ersparnis_eur"] > 0.2
+    # Raumtemperatur von Hand nachgerechnet: Wärme, Gewinne und Verluste der ersten Stunden
+    p, ts = modell_wp.P, a["zeit"]
+    u = modell_wp.umgebung(modell.pd.to_datetime(ts, unit="s", utc=True).tz_convert("Europe/Berlin"),
+                           modell.np.array([live.aussentemperatur()[t] for t in ts]), modell.np.array([live.einstrahlung()[t] for t in ts]))
+    raum = 20.5
+    for i in range(20):
+        raum += 0.25 / p["speicherfaehigkeit_kwh_k"] * (u.gewinne_kw[i] - p["ua_kw_k"] * (raum - u.aussen_c[i]) + w["heizen"][i] * u.cop[i])
+    assert w["kwh_heizstab"] > 0 or raum == pytest.approx(w["raum"][20], abs=0.05)
+
+
+def test_waermepumpe_laeuft_weiter(monkeypatch, tmp_path):
+    """Der nächste Plan beginnt mit der Raumtemperatur des letzten. Gleiche Einstellung wird nicht neu gerechnet."""
+    pytest.importorskip("highspy")
+    from dene_ha import heizung
+    _quellen(monkeypatch, MORGEN_24, lambda z: 2.0 if z.hour < 6 else 25.0)
+    a = start.ausgabe(WP, JETZT, tmp_path)
+    b = start.ausgabe(WP, JETZT + 4500, tmp_path)
+    assert b["waermepumpe"]["raum"][0] == pytest.approx(a["waermepumpe"]["raum"][5], abs=0.006) != 20.5
+    monkeypatch.setattr(heizung, "plane", lambda *_, **__: 1 / 0)
+    assert start.ausgabe(WP, JETZT + 4560, tmp_path)["waermepumpe"] == b["waermepumpe"]
+    c = start.ausgabe([*WP, "km=50"], JETZT + 4560, tmp_path)
+    assert c["waermepumpe"] is None and "Wärmepumpe nicht gerechnet" in c["hinweis"] and c["verbraucher"][0]["beste_eur"]
+    assert start.ausgabe([], JETZT + 4560, tmp_path)["waermepumpe"] is None
+
+
+def test_aussentemperatur_aus_stundenwerten(monkeypatch, tmp_path):
+    monkeypatch.setattr(live, "_json", lambda *_: {"hourly": {"time": [0, 3600, 7200], "temperature_2m": [2.0, 4.0, None]}})
+    assert live.aussentemperatur(tmp_path) == {0: 2.0, 900: 2.5, 1800: 3.0, 2700: 3.5}
