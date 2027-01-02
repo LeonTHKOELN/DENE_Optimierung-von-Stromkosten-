@@ -20,7 +20,7 @@ Wetter kommen live per API, Tarif, PV-Anlage, Haushaltslast und Geräteprofile a
 Echte Geräte werden nicht geschaltet. Zum Neuplanen den Schalter aus- und wieder einschalten.
 
 **E-Auto:** Die Ladung wird wie in der Streamlit-App auf die günstigsten Viertelstunden bis zur Abfahrt verteilt (4,14 bis 11 kW).
-Das virtuelle Gerät macht dazwischen Pause. „Jetzt“ heißt weiterhin: sofort am Stück mit 11 kW.
+Das virtuelle Gerät macht dazwischen Pause. Mit dem Schalter „Ladung aufteilen“ aus lädt es am Stück mit 11 kW zur besten Zeit. „Jetzt“ heißt weiterhin: sofort am Stück mit 11 kW.
 
 **Verschiebung in die Sonne:** Reicht der PV-Überschuss (PV-Leistung minus Haushaltslast) in jeder Viertelstunde für das ganze
 Programm, gelten nur diese Startzeiten, wie in der Streamlit-App. Sonst entscheidet der niedrigste Preis, Solarstrom zählt

@@ -12,7 +12,7 @@ Programm, kommen nur diese Startzeiten in Frage, davon gilt die günstigste. Son
 Wäre der Start in der Sonne teurer als sofort, entscheidet der Preis.
 
 E-Auto wie in der Streamlit-App: Die Ladung verteilt sich auf die günstigsten Viertelstunden bis zur Abfahrt, je Viertelstunde 0 oder
-4,14 bis 11 kW, nur eine Rest-Viertelstunde darf darunter liegen (``lade_geteilt``). „Jetzt“ heißt: sofort am Stück mit 11 kW.
+4,14 bis 11 kW, nur eine Rest-Viertelstunde darf darunter liegen (``lade_geteilt``). Abschaltbar, dann lädt es am Stück mit 11 kW. „Jetzt“ heißt: sofort am Stück mit 11 kW.
 
 Vereinfachungen
     - Jeder Verbraucher wird für sich betrachtet, die Geräte laufen ohne Pause. Zwei Verbraucher können denselben PV-Überschuss einplanen.
@@ -184,10 +184,12 @@ def lastgaenge(g: dict, verbraucher: list[dict]) -> dict[str, list[float]]:
     return reihen
 
 
-def vergleiche(g: dict, km: float, fertig: dict[str, tuple[int, time]], modul3: bool = True, mit_pv: bool = True) -> dict:
+def vergleiche(g: dict, km: float, fertig: dict[str, tuple[int, time]], modul3: bool = True, mit_pv: bool = True,
+              teilen: bool = True) -> dict:
     """Vergleich mit den vorbereiteten Daten ``g`` aus ``modell.grundlage``.
 
     ``fertig``: je Verbraucher (0 = heute oder 1 = morgen, Uhrzeit).
+    ``teilen``: E-Auto lädt aufgeteilt, sonst am Stück mit 11 kW zur besten Zeit wie ein Gerät.
     """
     ts, preis = g["zeit"], g["preis"]["on" if modul3 else "off"]
     pv_an = mit_pv and g["pv"] is not None
@@ -212,7 +214,7 @@ def vergleiche(g: dict, km: float, fertig: dict[str, tuple[int, time]], modul3: 
         if sonnig and min(k[x] for x in sonnig) <= k[0]:
             s = min(sonnig, key=k.__getitem__)
         plan, bedarf = None, max(profil)
-        if name == "E-Auto":
+        if name == "E-Auto" and teilen:
             fenster, bedarf = starts + len(profil) - 1, g["eauto_pmin_kw"]
             plan = lade_geteilt(sum(profil) * DT_H, fenster, preis, g["verguetung"], ueberschuss, bedarf, g["eauto"]["kw"])
             sonnig = sum(min(x, g["eauto"]["kw"]) for x in ueberschuss[:fenster] if x >= bedarf) >= sum(profil) - 1e-9
@@ -231,7 +233,7 @@ def vergleiche(g: dict, km: float, fertig: dict[str, tuple[int, time]], modul3: 
                     "spaetestens": min(soll, ende_bekannt),
                     "fertig_bis": f"{TAGE[lokal(soll).weekday()]} {lokal(soll):%H:%M}",
                     "hinweis": "Bis dahin sind noch nicht alle Preise bekannt." if soll > ende_bekannt else ""}
-        if plan:
-            eintrag |= ladeplan(ts, plan)
+        if name == "E-Auto":
+            eintrag |= ladeplan(ts, plan or [0.0] * s + profil)
     return {"bekannt_bis": f"{TAGE[lokal(ts[-1]).weekday()]} 24:00" if lokal(ende_bekannt).hour == 0 else zeitraum(ts[-1], ende_bekannt)[:-6],
             "preis_jetzt": round(preis[0], 1), "verbraucher": liste, "zeit": ts, "preis": [round(p, 2) for p in preis]}

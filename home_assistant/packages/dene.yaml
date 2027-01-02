@@ -142,6 +142,10 @@ input_boolean:
     name: Auch aus dem Netz laden
     icon: mdi:transmission-tower-export
     initial: false
+  dene_eauto_teilen:
+    name: Ladung aufteilen
+    icon: mdi:chart-timeline
+    initial: true
   dene_eauto_an:
     name: E-Auto
     icon: mdi:car-electric
@@ -257,6 +261,7 @@ command_line:
         waermepumpe={{ states('input_boolean.dene_waermepumpe') }}
         wp_min={{ states('input_number.dene_wp_min') }}
         wp_max={{ states('input_number.dene_wp_max') }}
+        teilen={{ states('input_boolean.dene_eauto_teilen') }}
         eauto={{ states('input_datetime.dene_eauto_fertig') }}
         eauto_tag={{ states('input_select.dene_eauto_tag') }}
         waschtrockner={{ states('input_datetime.dene_waschtrockner_fertig') }}
@@ -295,6 +300,7 @@ automation:
           - input_boolean.dene_waermepumpe
           - input_number.dene_wp_min
           - input_number.dene_wp_max
+          - input_boolean.dene_eauto_teilen
           - input_boolean.dene_eauto_an
           - input_boolean.dene_waschtrockner_an
           - input_boolean.dene_spuelmaschine_an

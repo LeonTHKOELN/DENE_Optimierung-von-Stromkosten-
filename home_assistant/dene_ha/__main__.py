@@ -19,7 +19,7 @@ from .plan import deckung, lastgaenge, lokal, restlast, vergleiche
 VERSION = 7                                     # bei neuem Inhalt von grundlage.json erhöhen
 ORDNER = Path(__file__).resolve().parents[2] / "daten" / "cache" / "home_assistant"
 STANDARD = {"km": "31", "pv": "on", "modul3": "on", "eauto": "07:00", "waschtrockner": "20:00", "spuelmaschine": "07:00",
-            "speicher": "off", "speicher_kwh": "10", "netzladen": "off", "waermepumpe": "off", "wp_min": "19", "wp_max": "22", "eauto_tag": "Morgen", "waschtrockner_tag": "Morgen", "spuelmaschine_tag": "Morgen", "aus": ""}
+            "speicher": "off", "speicher_kwh": "10", "netzladen": "off", "teilen": "on", "waermepumpe": "off", "wp_min": "19", "wp_max": "22", "eauto_tag": "Morgen", "waschtrockner_tag": "Morgen", "spuelmaschine_tag": "Morgen", "aus": ""}
 NAMEN = {"eauto": "E-Auto", "waschtrockner": "Waschtrockner", "spuelmaschine": "Spülmaschine"}
 
 
@@ -38,6 +38,10 @@ def speicher_einstellungen(argumente: list[str]) -> tuple[bool, float, bool]:
     """(Speicher an, Kapazität in kWh, Laden aus dem Netz erlaubt)."""
     w = STANDARD | {k: v for k, _, v in (a.partition("=") for a in argumente) if v not in ("", "unknown", "unavailable")}
     return w["speicher"] == "on", float(w["speicher_kwh"]), w["netzladen"] == "on"
+
+
+def eauto_teilen(argumente: list[str]) -> bool:
+    return "teilen=off" not in argumente
 
 
 def waermepumpe_einstellungen(argumente: list[str]) -> tuple[float, float] | None:
@@ -89,14 +93,15 @@ def ausgabe(argumente: list[str], jetzt: float, ordner: Path = ORDNER) -> dict:
     hinweis = ""
     if g["pv"] is None:
         hinweis = "Wettervorhersage nicht verfügbar" + (", gerechnet ohne PV." if mit_pv else ".")
-    erg, speicher = vergleiche(g, km, fertig, modul3, mit_pv), None
+    teilen = eauto_teilen(argumente)
+    erg, speicher = vergleiche(g, km, fertig, modul3, mit_pv, teilen), None
     band, waerme = waermepumpe_einstellungen(argumente), None
     an, kwh, netzladen = speicher_einstellungen(argumente)
     if an:
         try:
             from .speicher import mit_speicher  # erst hier: lädt pandas und den Löser
             erg["verbraucher"], speicher, waerme = mit_speicher(
-                g, erg["verbraucher"], ordner, sorted(argumente), kwh, band, km=km, modul3=modul3, mit_pv=mit_pv, netzladen=netzladen)
+                g, erg["verbraucher"], ordner, sorted(argumente), kwh, band, km=km, modul3=modul3, mit_pv=mit_pv, netzladen=netzladen, teilen=teilen)
         except Exception as fehler:             # dann wenigstens die Zeiten ohne Speicher zeigen
             hinweis = f"{hinweis} Speicher nicht gerechnet: {type(fehler).__name__}: {fehler}"[:400].strip()
     last = lastgaenge(g, erg["verbraucher"])

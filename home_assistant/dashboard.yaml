@@ -110,6 +110,7 @@ views:
               - input_select.dene_eauto_tag
               - input_datetime.dene_eauto_fertig
               - input_number.dene_km
+              - input_boolean.dene_eauto_teilen
       - type: grid
         visibility:
           - condition: state

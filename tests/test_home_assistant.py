@@ -366,3 +366,20 @@ def test_waermepumpe_laeuft_weiter(monkeypatch, tmp_path):
 def test_aussentemperatur_aus_stundenwerten(monkeypatch, tmp_path):
     monkeypatch.setattr(live, "_json", lambda *_: {"hourly": {"time": [0, 3600, 7200], "temperature_2m": [2.0, 4.0, None]}})
     assert live.aussentemperatur(tmp_path) == {0: 2.0, 900: 2.5, 1800: 3.0, 2700: 3.5}
+
+
+@pytest.mark.parametrize("argumente", [[], SPEICHER])
+def test_eauto_am_stueck(monkeypatch, tmp_path, argumente):
+    """Schalter „Ladung aufteilen“ aus: ein Block mit 11 kW zur besten Zeit, nie billiger als aufgeteilt."""
+    if argumente:
+        pytest.importorskip("highspy")
+    _quellen(monkeypatch, MORGEN_24, lambda z: 2.0 if z.hour < 6 and z.minute in (0, 30) else 15.0)
+    a, b = (start.ausgabe([*argumente, f"teilen={x}"], JETZT, tmp_path) for x in ("on", "off"))
+    geteilt, block = _je_name(a)["E-Auto"], _je_name(b)["E-Auto"]
+    assert "," in geteilt["bloecke"] and block["bloecke"] == "0+3"
+    assert block["kw"] == pytest.approx(plan.eauto_profil(31, 11.0, 18.1), abs=0.006) and not block["jetzt"]
+    assert [x for x in b["last"]["E-Auto"] if x] == block["kw"] and block["ende"] <= block["spaetestens"]
+    if argumente:
+        assert b["speicher"]["plan_eur"] >= a["speicher"]["plan_eur"] - 0.011
+    else:
+        assert geteilt["beste_eur"] < block["beste_eur"] < block["jetzt_eur"] and geteilt["jetzt_eur"] == block["jetzt_eur"]

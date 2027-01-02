@@ -7,7 +7,7 @@ Vereinfachungen
     - Der Speicher ist virtuell. Sein Ladestand folgt dem jeweils letzten Plan, beim allerersten Plan wird er
       ab Mitternacht nachgerechnet (``ladestand_heute``).
     - Strom, der am Ende im Speicher bleibt, wird mit dem mittleren Strompreis gutgeschrieben (wie im Modell).
-    - Die Geräte laufen ohne Pause. Das E-Auto lädt aufgeteilt mit 4,14 bis 11 kW wie in der Streamlit-App, „jetzt“ am Stück mit 11 kW.
+    - Die Geräte laufen ohne Pause. Das E-Auto lädt aufgeteilt mit 4,14 bis 11 kW wie in der Streamlit-App oder am Stück (``teilen``), „jetzt“ am Stück mit 11 kW.
     - Mit Wärmepumpe (``heizung.py``) plant das Modell sie gemeinsam mit allem anderen. „Jetzt“ heißt dort: normaler Thermostat.
 """
 from __future__ import annotations
@@ -30,7 +30,7 @@ VERSION = 5                                     # bei neuem Inhalt von speicher.
 
 
 def plane(g: dict, verbraucher: list[dict], km: float, modul3: bool, mit_pv: bool,
-          kwh: float, netzladen: bool, start_kwh: float, wp=None) -> tuple[list[dict], dict, tuple | None]:
+          kwh: float, netzladen: bool, start_kwh: float, wp=None, teilen: bool = True) -> tuple[list[dict], dict, tuple | None]:
     """(Verbraucher mit neuen Zeiten, Ergebnis des Speichers). ``verbraucher`` kommt aus ``plan.vergleiche``.
 
     ``wp``: Auftrag aus ``heizung.auftrag``. Dann ist der dritte Wert (Betrieb optimiert, Betrieb mit Thermostat).
@@ -50,7 +50,7 @@ def plane(g: dict, verbraucher: list[dict], km: float, modul3: bool, mit_pv: boo
     with highs():
         erg = optimierung.optimiere(preis, geraete, fenster, grund, pv_kw=pv, verguetung_ct=verguetung, speicher=sp,
                                     n_plan=n, start_kwh=start_kwh,
-                                    eauto_flexibel=True, eauto_pmin_kw=g["eauto_pmin_kw"], waermepumpe=wp)
+                                    eauto_flexibel=teilen, eauto_pmin_kw=g["eauto_pmin_kw"], waermepumpe=wp)
     if erg.status != "Optimal":
         raise RuntimeError(f"kein optimaler Plan ({erg.status})")
 
@@ -87,7 +87,7 @@ def plane(g: dict, verbraucher: list[dict], km: float, modul3: bool, mit_pv: boo
             s, dauer = starts[v["name"]], v["ende"] - v["start"]
             v |= {"jetzt": s == 0, "start": ts[s], "ende": ts[s] + dauer, "zeit": zeitraum(ts[s], ts[s] + dauer)}
             if v["name"] == "E-Auto":
-                v |= {"jetzt": sofort} | ladeplan(ts, list(eauto_kw))
+                v |= {"jetzt": sofort or not teilen and s == 0} | ladeplan(ts, list(eauto_kw))
         neu.append(v)
     return neu, {"kwh": kwh, "jetzt_eur": jetzt_eur, "plan_eur": plan_eur, "ersparnis_eur": round(jetzt_eur - plan_eur, 2),
                  "stand": [round(float(x), 2) for x in plan.ladestand_kwh[:n]],
