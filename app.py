@@ -332,7 +332,8 @@ DYN_REF = f"{DYNAMISCH}, wie geplant"
 FEST_REF = f"Festpreis{MIT}, wie geplant"
 if fest_planen:
     FEST = f"Festpreis{MIT}" + (", optimiert" if aktiv else "")
-    vergleich = {FEST: kosten_festpreis(erg_fest, tag, festpreis, optimiert=True)}
+    # Ohne etwas zu planen stammt erg_fest aus dem dynamischen Tarif: Dessen Abregelung gilt beim Festpreis nicht
+    vergleich = {FEST: kosten_festpreis(erg_fest, tag, festpreis, optimiert=aktiv)}
 else:           # ohne PV ist beim Festpreis die Uhrzeit egal und ein Speicher bringt nichts, er bleibt aus
     FEST = "Festpreis"
     vergleich = {FEST: {name: kwh * festpreis for name, kwh in energie.items()}}
