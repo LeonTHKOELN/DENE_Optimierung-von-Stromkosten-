@@ -320,7 +320,7 @@ views:
             grid_options: {columns: full}
             content: |
               {% set s = state_attr('sensor.dene_optimierung', 'sonne') %}
-              {% if s %}Ertrag der 7,2-kWp-Anlage: heute **{{ s.ertrag_kwh.heute | string | replace('.', ',') }} kWh**, morgen **{{ s.ertrag_kwh.morgen | string | replace('.', ',') }} kWh**. Vorhersage: Open-Meteo/DWD.{% else %}Keine Wettervorhersage verfügbar.{% endif %}
+              {% if s %}Ertrag der 7,2-kWp-Anlage: heute **{{ s.ertrag_kwh.heute | string | replace('.', ',') }} kWh**, morgen **{{ s.ertrag_kwh.morgen | string | replace('.', ',') }} kWh**. Vorhersage: Open-Meteo/DWD.{% elif states('sensor.dene_optimierung') == 'OK' %}Keine Wettervorhersage verfügbar.{% endif %}
           - type: heading
             heading: Lastprofil mit E-Auto und Geräten
             heading_style: title

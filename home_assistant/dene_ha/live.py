@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 ZONE = ZoneInfo("Europe/Berlin")
 VH = 900                                        # Viertelstunde in Sekunden
 CACHE_S = 600
+PAUSE_S = 3                                     # vor dem zweiten Versuch beim Börsenpreis
 STANDORT = {"latitude": 50.94, "longitude": 6.96}    # Köln, passend zum Netzentgelt von RheinNetz (Annahme)
 MODUL = {"tilt": 35, "azimuth": 0}                   # 35° Süd wie im PV-Modell (Daten-Logbuch, PV_Anlage_SFH28)
 
@@ -54,9 +55,23 @@ def _abruf(name: str, url: str, params: dict, ordner: Path) -> dict:
 
 def boersenpreis(heute: date, ordner: Path) -> dict[int, float]:
     """Day-Ahead-Preis in ct/kWh für heute und, sobald veröffentlicht (ca. 13 Uhr), morgen."""
-    d = _abruf("preis", "https://api.energy-charts.info/price",
-               {"bzn": "DE-LU", "start": heute.isoformat(), "end": (heute + timedelta(days=1)).isoformat()}, ordner)
-    return {int(t): p / 10 for t, p in zip(d["unix_seconds"], d["price"]) if p is not None}
+    def lies(d: dict) -> dict[int, float]:
+        return {int(t): p / 10 for t, p in zip(d["unix_seconds"], d["price"]) if p is not None}
+
+    for versuch in range(2):                    # Energy-Charts ist manchmal kurz überlastet (504)
+        try:
+            return lies(_abruf("preis", "https://api.energy-charts.info/price",
+                               {"bzn": "DE-LU", "start": heute.isoformat(), "end": (heute + timedelta(days=1)).isoformat()}, ordner))
+        except OSError as fehler:
+            grund = fehler
+            if not versuch:
+                time.sleep(PAUSE_S)
+    # Gestern abgerufene Preise reichen bis heute 24 Uhr, wenn sie nach 13 Uhr geholt wurden
+    datei = ordner / "preis.json"
+    alt = lies(json.loads(datei.read_text(encoding="utf-8"))["daten"]) if datei.exists() else {}
+    if max(alt, default=0) < max(time.time() // VH * VH, tagesbeginn(heute)):
+        raise grund
+    return alt
 
 
 def einstrahlung(ordner: Path) -> dict[int, float]:

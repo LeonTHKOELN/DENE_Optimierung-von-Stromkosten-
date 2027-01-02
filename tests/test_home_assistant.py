@@ -127,6 +127,27 @@ def test_stoerung_nutzt_letzten_stand(monkeypatch, tmp_path):
         live.boersenpreis(date(2027, 1, 1), tmp_path)
 
 
+def test_energy_charts_gestoert(monkeypatch, tmp_path):
+    """504: zweiter Versuch, dann die gestern geholten Preise, sonst eine klare Meldung."""
+    from urllib.error import HTTPError
+    tag, n = date(2026, 12, 31), []
+    monkeypatch.setattr(live, "PAUSE_S", 0)
+    monkeypatch.setattr(live.time, "time", lambda: float(JETZT))
+    def gestoert(*_):
+        n.append(1)
+        raise HTTPError("x", 504, "Gateway Time-out", None, None)
+    monkeypatch.setattr(live, "_json", gestoert)
+    a = start.ausgabe([], JETZT, tmp_path)
+    assert a["stand"] == "Energy-Charts antwortet nicht" and "504" in a["hinweis"] and len(n) == 2
+    gut = {"unix_seconds": list(range(_unix(2026, 12, 30), _unix(2027, 1, 1), 900)), "price": [50.0] * 192}
+    monkeypatch.setattr(live, "_json", lambda *_: gut)
+    assert live.boersenpreis(date(2026, 12, 30), tmp_path)[JETZT // 900 * 900] == 5.0
+    monkeypatch.setattr(live, "_json", gestoert)
+    assert live.boersenpreis(tag, tmp_path)[JETZT // 900 * 900] == 5.0          # Abruf von gestern gilt noch
+    with pytest.raises(OSError):
+        live.boersenpreis(date(2027, 1, 1), tmp_path)
+
+
 def test_stromsteuer_2027():
     alt, neu = (modell.strompreis([_unix(j, 1, 5, 12, 0)], [10.0])[0] for j in (2026, 2027))
     assert alt - neu == pytest.approx(1.95 * 1.19)

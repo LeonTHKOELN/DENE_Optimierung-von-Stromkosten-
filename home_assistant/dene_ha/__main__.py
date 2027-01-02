@@ -69,7 +69,11 @@ def _grundlage(start: int, jetzt: float, ordner: Path) -> dict | None:
 
 def ausgabe(argumente: list[str], jetzt: float, ordner: Path = ORDNER) -> dict:
     km, mit_pv, fertig, modul3 = einstellungen(argumente)
-    g = _grundlage(int(jetzt // live.VH) * live.VH, jetzt, ordner)
+    try:
+        g = _grundlage(int(jetzt // live.VH) * live.VH, jetzt, ordner)
+    except OSError as fehler:                   # Wetterfehler sind schon abgefangen, hier fehlt der Preis
+        return {"stand": "Energy-Charts antwortet nicht",
+                "hinweis": f"Ohne Börsenpreis kann nicht geplant werden. Neuer Versuch alle 5 Minuten. ({fehler})"[:500]}
     if g is None:
         return {"stand": "Keine Börsenpreise", "hinweis": "Energy-Charts liefert gerade keinen Preis für jetzt."}
     hinweis = ""
